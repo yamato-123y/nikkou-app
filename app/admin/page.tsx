@@ -6432,7 +6432,7 @@ export default function AdminPage() {
     };
   };
 
-  const downloadLocationExcel = (locName: string) => {
+  const downloadLocationExcel = async (locName: string) => {
     const targetNames = getTargetLocationNames(locName);
     const locReports = reports
       .filter((r: any) => targetNames.includes(r.location))
@@ -6442,139 +6442,6 @@ export default function AdminPage() {
     const disposalData = getDisposalMonthlyBreakdown(locName);
     const scrapData = getLocationMonthlyScrapData(locName);
 
-    const workbook = XLSX.utils.book_new();
-
-    const yenFormat = '¥#,##0;[Red]-¥#,##0';
-    const numberFormat = '#,##0';
-    const decimalFormat = '#,##0.00';
-    const percentFormat = '0.0%';
-
-    const setNumberFormat = (ws: any, cellAddress: string, format: string) => {
-      if (ws[cellAddress] && typeof ws[cellAddress].v === 'number') {
-        ws[cellAddress].z = format;
-      }
-    };
-
-    const setRowFormats = (
-      ws: any,
-      startRow: number,
-      endRow: number,
-      columns: number[],
-      format: string
-    ) => {
-      for (let r = startRow; r <= endRow; r++) {
-        columns.forEach((c) => {
-          const address = XLSX.utils.encode_cell({ r, c });
-          setNumberFormat(ws, address, format);
-        });
-      }
-    };
-
-
-    // ============================================================
-    // Excel表示用 共通デザイン
-    // ※ xlsx-js-style を使い、背景色・フォント・罫線・配置を保存
-    // ============================================================
-    const excelFont = 'Yu Gothic';
-
-    const colors = {
-      navy: '1F4E78',
-      blue: '4472C4',
-      lightBlue: 'D9EAF7',
-      veryLightBlue: 'F4F8FC',
-      green: '70AD47',
-      lightGreen: 'E2F0D9',
-      orange: 'ED7D31',
-      lightOrange: 'FCE4D6',
-      gray: 'E7E6E6',
-      lightGray: 'F7F7F7',
-      dark: '1F2937',
-      white: 'FFFFFF',
-      border: 'C9D2DC'
-    };
-
-    const thinBorder = {
-      top: { style: 'thin', color: { rgb: colors.border } },
-      bottom: { style: 'thin', color: { rgb: colors.border } },
-      left: { style: 'thin', color: { rgb: colors.border } },
-      right: { style: 'thin', color: { rgb: colors.border } }
-    };
-
-    const applyStyle = (ws: any, address: string, style: any) => {
-      if (!ws[address]) return;
-      ws[address].s = {
-        ...(ws[address].s || {}),
-        ...style,
-        font: {
-          name: excelFont,
-          sz: 11,
-          color: { rgb: colors.dark },
-          ...(ws[address].s?.font || {}),
-          ...(style.font || {})
-        },
-        alignment: {
-          vertical: 'center',
-          ...(ws[address].s?.alignment || {}),
-          ...(style.alignment || {})
-        }
-      };
-    };
-
-    const styleRange = (ws: any, range: string, style: any) => {
-      const decoded = XLSX.utils.decode_range(range);
-      for (let r = decoded.s.r; r <= decoded.e.r; r++) {
-        for (let c = decoded.s.c; c <= decoded.e.c; c++) {
-          applyStyle(ws, XLSX.utils.encode_cell({ r, c }), style);
-        }
-      }
-    };
-
-    const styleUsedRange = (ws: any) => {
-      if (!ws['!ref']) return;
-      const decoded = XLSX.utils.decode_range(ws['!ref']);
-      for (let r = decoded.s.r; r <= decoded.e.r; r++) {
-        for (let c = decoded.s.c; c <= decoded.e.c; c++) {
-          const address = XLSX.utils.encode_cell({ r, c });
-          if (!ws[address]) continue;
-          applyStyle(ws, address, {
-            font: { name: excelFont, sz: 11, color: { rgb: colors.dark } },
-            alignment: {
-              vertical: 'center',
-              wrapText: true
-            }
-          });
-        }
-      }
-    };
-
-    const styleTableHeader = (ws: any, range: string) => {
-      styleRange(ws, range, {
-        fill: { fgColor: { rgb: colors.blue } },
-        font: { name: excelFont, sz: 11, bold: true, color: { rgb: colors.white } },
-        alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
-        border: thinBorder
-      });
-    };
-
-    const styleTotalRow = (ws: any, range: string) => {
-      styleRange(ws, range, {
-        fill: { fgColor: { rgb: colors.lightGreen } },
-        font: { name: excelFont, sz: 11, bold: true, color: { rgb: colors.dark } },
-        border: thinBorder,
-        alignment: { vertical: 'center' }
-      });
-    };
-
-    const setBodyBorders = (ws: any, range: string) => {
-      styleRange(ws, range, {
-        border: thinBorder,
-        alignment: { vertical: 'center', wrapText: true }
-      });
-    };
-
-    // ============================================================
-    // 1. 現場サマリー
-    // ============================================================
     const costRate =
       Number(costs.contractPrice || 0) > 0
         ? Number(costs.total || 0) / Number(costs.contractPrice || 0)
@@ -6605,129 +6472,6 @@ export default function AdminPage() {
       ['駐車場', Number(costs.parkingCost || 0), Number(costs.total || 0) ? Number(costs.parkingCost || 0) / Number(costs.total || 0) : 0, ''],
       ['その他', Number(costs.otherCost || 0) + Number(costs.customExtraExpenseTotal || 0), Number(costs.total || 0) ? (Number(costs.otherCost || 0) + Number(costs.customExtraExpenseTotal || 0)) / Number(costs.total || 0) : 0, ''],
       ['経費合計', Number(costs.total || 0), 1, '']
-    ];
-
-    const summaryWs = XLSX.utils.aoa_to_sheet(summaryRows);
-    summaryWs['!merges'] = [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: 3 } },
-      { s: { r: 2, c: 0 }, e: { r: 2, c: 3 } },
-      { s: { r: 7, c: 0 }, e: { r: 7, c: 3 } }
-    ];
-    summaryWs['!cols'] = [
-      { wch: 26 },
-      { wch: 34 },
-      { wch: 26 },
-      { wch: 28 }
-    ];
-    summaryWs['!rows'] = Array.from({ length: summaryRows.length }, (_, idx) => ({
-      hpt:
-        idx === 0 ? 38 :
-        idx === 1 || idx === 6 || idx === 11 ? 10 :
-        idx === 2 || idx === 7 || idx === 12 ? 28 :
-        25
-    }));
-
-    ['B9', 'B10', 'D10', 'B11', 'D11'].forEach((addr) =>
-      setNumberFormat(summaryWs, addr, yenFormat)
-    );
-    for (let r = 13; r <= 23; r++) {
-      setNumberFormat(summaryWs, `B${r + 1}`, yenFormat);
-      setNumberFormat(summaryWs, `C${r + 1}`, percentFormat);
-    }
-    setNumberFormat(summaryWs, 'D9', percentFormat);
-    setNumberFormat(summaryWs, 'B6', numberFormat);
-
-    styleUsedRange(summaryWs);
-
-    // タイトル
-    styleRange(summaryWs, 'A1:D1', {
-      fill: { fgColor: { rgb: colors.navy } },
-      font: { name: excelFont, sz: 18, bold: true, color: { rgb: colors.white } },
-      alignment: { horizontal: 'center', vertical: 'center' }
-    });
-
-    // セクション見出し
-    ['A3:D3', 'A8:D8'].forEach((range) => {
-      styleRange(summaryWs, range, {
-        fill: { fgColor: { rgb: colors.lightBlue } },
-        font: { name: excelFont, sz: 12, bold: true, color: { rgb: colors.navy } },
-        alignment: { vertical: 'center' },
-        border: thinBorder
-      });
-    });
-
-    // 現場概要
-    styleRange(summaryWs, 'A4:D6', {
-      border: thinBorder,
-      alignment: { vertical: 'center', wrapText: true }
-    });
-    ['A4', 'C4', 'A5', 'C5', 'A6', 'C6'].forEach((addr) => {
-      applyStyle(summaryWs, addr, {
-        fill: { fgColor: { rgb: colors.lightGray } },
-        font: { name: excelFont, sz: 11, bold: true, color: { rgb: colors.dark } }
-      });
-    });
-
-    // 収支サマリー：重要数字が一目で分かる配色
-    styleRange(summaryWs, 'A9:D11', { border: thinBorder });
-    ['A9', 'C9', 'A10', 'C10', 'A11', 'C11'].forEach((addr) => {
-      applyStyle(summaryWs, addr, {
-        fill: { fgColor: { rgb: colors.lightGray } },
-        font: { name: excelFont, sz: 11, bold: true }
-      });
-    });
-    applyStyle(summaryWs, 'B9', {
-      fill: { fgColor: { rgb: colors.veryLightBlue } },
-      font: { name: excelFont, sz: 14, bold: true, color: { rgb: colors.navy } },
-      alignment: { horizontal: 'right' }
-    });
-    applyStyle(summaryWs, 'D9', {
-      fill: { fgColor: { rgb: colors.lightOrange } },
-      font: { name: excelFont, sz: 14, bold: true, color: { rgb: colors.orange } },
-      alignment: { horizontal: 'right' }
-    });
-    applyStyle(summaryWs, 'B10', {
-      fill: { fgColor: { rgb: colors.lightOrange } },
-      font: { name: excelFont, sz: 14, bold: true, color: { rgb: colors.orange } },
-      alignment: { horizontal: 'right' }
-    });
-    applyStyle(summaryWs, 'D10', {
-      fill: { fgColor: { rgb: colors.veryLightBlue } },
-      font: { name: excelFont, sz: 14, bold: true, color: { rgb: colors.navy } },
-      alignment: { horizontal: 'right' }
-    });
-    ['B11', 'D11'].forEach((addr) => {
-      applyStyle(summaryWs, addr, {
-        fill: { fgColor: { rgb: colors.lightGreen } },
-        font: { name: excelFont, sz: 14, bold: true, color: { rgb: colors.green } },
-        alignment: { horizontal: 'right' }
-      });
-    });
-
-    // 経費内訳表
-    styleTableHeader(summaryWs, 'A13:C13');
-    setBodyBorders(summaryWs, 'A14:C24');
-    styleRange(summaryWs, 'B14:C24', { alignment: { horizontal: 'right', vertical: 'center' } });
-    for (let r = 14; r <= 23; r++) {
-      if (r % 2 === 0) {
-        styleRange(summaryWs, `A${r}:C${r}`, {
-          fill: { fgColor: { rgb: colors.veryLightBlue } }
-        });
-      }
-    }
-    styleTotalRow(summaryWs, 'A24:C24');
-
-    XLSX.utils.book_append_sheet(workbook, summaryWs, '現場サマリー');
-
-    // ============================================================
-    // 2. 日報一覧
-    // ============================================================
-    const dailyHeaders = [
-      '日付', '職長', '作業者', '職種・人数', '外注',
-      'リース・重機', '自社重機', '車両',
-      '軽油L', 'レギュラー購入額', '宇野気石油 軽油L',
-      '宇野気石油 レギュラーL', 'ETC', '駐車場代',
-      '雑費名', '雑費金額', '作業内容', '日報原価概算'
     ];
 
     const dailyRows = locReports.map((r: any) => {
@@ -6810,47 +6554,6 @@ export default function AdminPage() {
       dailyRows.reduce((s: number, r: any[]) => s + Number(r[17] || 0), 0)
     ];
 
-    const dailyWs = XLSX.utils.aoa_to_sheet([dailyHeaders, ...dailyRows, dailyTotalRow]);
-    dailyWs['!cols'] = [
-      { wch: 12 }, { wch: 14 }, { wch: 28 }, { wch: 24 }, { wch: 30 },
-      { wch: 34 }, { wch: 25 }, { wch: 25 }, { wch: 10 }, { wch: 16 },
-      { wch: 16 }, { wch: 18 }, { wch: 13 }, { wch: 13 }, { wch: 20 },
-      { wch: 15 }, { wch: 48 }, { wch: 18 }
-    ];
-    dailyWs['!rows'] = Array.from({ length: dailyRows.length + 2 }, (_, idx) => ({
-      hpt: idx === 0 ? 34 : idx === dailyRows.length + 1 ? 30 : 28
-    }));
-    dailyWs['!autofilter'] = {
-      ref: XLSX.utils.encode_range({
-        s: { r: 0, c: 0 },
-        e: { r: Math.max(dailyRows.length, 1), c: dailyHeaders.length - 1 }
-      })
-    };
-    setRowFormats(dailyWs, 1, dailyRows.length + 1, [8, 10, 11], decimalFormat);
-    setRowFormats(dailyWs, 1, dailyRows.length + 1, [9, 12, 13, 15, 17], yenFormat);
-
-    styleUsedRange(dailyWs);
-    styleTableHeader(dailyWs, `A1:R1`);
-    if (dailyRows.length > 0) {
-      setBodyBorders(dailyWs, `A2:R${dailyRows.length + 1}`);
-      for (let r = 2; r <= dailyRows.length + 1; r++) {
-        if (r % 2 === 0) {
-          styleRange(dailyWs, `A${r}:R${r}`, {
-            fill: { fgColor: { rgb: colors.veryLightBlue } }
-          });
-        }
-      }
-    }
-    styleTotalRow(dailyWs, `A${dailyRows.length + 2}:R${dailyRows.length + 2}`);
-    styleRange(dailyWs, `I2:R${dailyRows.length + 2}`, {
-      alignment: { vertical: 'center', wrapText: true }
-    });
-
-    XLSX.utils.book_append_sheet(workbook, dailyWs, '日報一覧');
-
-    // ============================================================
-    // 3. 人員・外注集計
-    // ============================================================
     const workerRows = (costs.workerAttendance || []).map((x: any) => [
       x.name,
       Number(x.days || 0),
@@ -6890,51 +6593,6 @@ export default function AdminPage() {
       ['外注費合計', '', '', Number(costs.subCostTotal || 0)]
     ];
 
-    const peopleWs = XLSX.utils.aoa_to_sheet(peopleSheetRows);
-    peopleWs['!cols'] = [
-      { wch: 28 }, { wch: 34 }, { wch: 16 }, { wch: 20 }
-    ];
-    peopleWs['!rows'] = Array.from({ length: peopleSheetRows.length }, (_, idx) => ({
-      hpt: idx === 0 || peopleSheetRows[idx]?.[0] === '【外注費 集計】' ? 30 : 25
-    }));
-    Object.keys(peopleWs).forEach((addr) => {
-      if (addr.startsWith('D') && peopleWs[addr] && typeof peopleWs[addr].v === 'number') {
-        peopleWs[addr].z = yenFormat;
-      }
-    });
-
-    styleUsedRange(peopleWs);
-    const workerHeaderRow = 2;
-    const workerTotalRow = workerRows.length + 3;
-    const subTitleRow = workerRows.length + 5;
-    const subHeaderRow = workerRows.length + 6;
-    const subTotalRow = peopleSheetRows.length;
-
-    styleRange(peopleWs, 'A1:D1', {
-      fill: { fgColor: { rgb: colors.lightBlue } },
-      font: { name: excelFont, sz: 13, bold: true, color: { rgb: colors.navy } },
-      border: thinBorder
-    });
-    styleTableHeader(peopleWs, `A${workerHeaderRow}:D${workerHeaderRow}`);
-    if (workerRows.length > 0) setBodyBorders(peopleWs, `A3:D${workerTotalRow - 1}`);
-    styleTotalRow(peopleWs, `A${workerTotalRow}:D${workerTotalRow}`);
-
-    styleRange(peopleWs, `A${subTitleRow}:D${subTitleRow}`, {
-      fill: { fgColor: { rgb: colors.lightBlue } },
-      font: { name: excelFont, sz: 13, bold: true, color: { rgb: colors.navy } },
-      border: thinBorder
-    });
-    styleTableHeader(peopleWs, `A${subHeaderRow}:D${subHeaderRow}`);
-    if (subTotalRow > subHeaderRow + 1) {
-      setBodyBorders(peopleWs, `A${subHeaderRow + 1}:D${subTotalRow - 1}`);
-    }
-    styleTotalRow(peopleWs, `A${subTotalRow}:D${subTotalRow}`);
-
-    XLSX.utils.book_append_sheet(workbook, peopleWs, '人員・外注集計');
-
-    // ============================================================
-    // 4. 処分費集計
-    // ============================================================
     const disposalRows: any[][] = [];
     Object.entries(disposalData.bySite || {}).forEach(([siteName, siteData]: any) => {
       Object.entries(siteData.months || {}).forEach(([ym, monthData]: any) => {
@@ -6963,38 +6621,6 @@ export default function AdminPage() {
       ]
     ];
 
-    const disposalWs = XLSX.utils.aoa_to_sheet(disposalSheetRows);
-    disposalWs['!cols'] = [
-      { wch: 30 }, { wch: 11 }, { wch: 13 }, { wch: 28 },
-      { wch: 13 }, { wch: 11 }, { wch: 20 }
-    ];
-    disposalWs['!rows'] = Array.from({ length: disposalRows.length + 2 }, (_, idx) => ({
-      hpt: idx === 0 ? 32 : idx === disposalRows.length + 1 ? 30 : 25
-    }));
-    disposalWs['!autofilter'] = {
-      ref: XLSX.utils.encode_range({
-        s: { r: 0, c: 0 },
-        e: { r: Math.max(disposalRows.length, 1), c: 6 }
-      })
-    };
-    setRowFormats(disposalWs, 1, disposalRows.length + 1, [4], decimalFormat);
-    setRowFormats(disposalWs, 1, disposalRows.length + 1, [6], yenFormat);
-
-    styleUsedRange(disposalWs);
-    styleTableHeader(disposalWs, 'A1:G1');
-    if (disposalRows.length > 0) {
-      setBodyBorders(disposalWs, `A2:G${disposalRows.length + 1}`);
-      for (let r = 2; r <= disposalRows.length + 1; r++) {
-        if (r % 2 === 0) styleRange(disposalWs, `A${r}:G${r}`, { fill: { fgColor: { rgb: colors.veryLightBlue } } });
-      }
-    }
-    styleTotalRow(disposalWs, `A${disposalRows.length + 2}:G${disposalRows.length + 2}`);
-
-    XLSX.utils.book_append_sheet(workbook, disposalWs, '処分費集計');
-
-    // ============================================================
-    // 5. スクラップ集計
-    // ============================================================
     const scrapRows: any[][] = [];
     Object.entries(scrapData || {}).forEach(([ym, monthData]: any) => {
       Object.entries(monthData.sites || {}).forEach(([siteName, siteData]: any) => {
@@ -7028,38 +6654,6 @@ export default function AdminPage() {
       ['合計', '', '', '', '', '', Number(costs.scrapTotal || 0)]
     ];
 
-    const scrapWs = XLSX.utils.aoa_to_sheet(scrapSheetRows);
-    scrapWs['!cols'] = [
-      { wch: 11 }, { wch: 32 }, { wch: 13 }, { wch: 28 },
-      { wch: 13 }, { wch: 11 }, { wch: 20 }
-    ];
-    scrapWs['!rows'] = Array.from({ length: scrapRows.length + 2 }, (_, idx) => ({
-      hpt: idx === 0 ? 32 : idx === scrapRows.length + 1 ? 30 : 25
-    }));
-    scrapWs['!autofilter'] = {
-      ref: XLSX.utils.encode_range({
-        s: { r: 0, c: 0 },
-        e: { r: Math.max(scrapRows.length, 1), c: 6 }
-      })
-    };
-    setRowFormats(scrapWs, 1, scrapRows.length + 1, [4], decimalFormat);
-    setRowFormats(scrapWs, 1, scrapRows.length + 1, [6], yenFormat);
-
-    styleUsedRange(scrapWs);
-    styleTableHeader(scrapWs, 'A1:G1');
-    if (scrapRows.length > 0) {
-      setBodyBorders(scrapWs, `A2:G${scrapRows.length + 1}`);
-      for (let r = 2; r <= scrapRows.length + 1; r++) {
-        if (r % 2 === 0) styleRange(scrapWs, `A${r}:G${r}`, { fill: { fgColor: { rgb: colors.veryLightBlue } } });
-      }
-    }
-    styleTotalRow(scrapWs, `A${scrapRows.length + 2}:G${scrapRows.length + 2}`);
-
-    XLSX.utils.book_append_sheet(workbook, scrapWs, 'スクラップ集計');
-
-    // ============================================================
-    // 6. その他経費
-    // ============================================================
     const extraRows: any[][] = [];
 
     locReports.forEach((r: any) => {
@@ -7080,40 +6674,13 @@ export default function AdminPage() {
 
     const extraTotal = extraRows.reduce((s: number, r: any[]) => s + Number(r[3] || 0), 0);
 
-    const extraWs = XLSX.utils.aoa_to_sheet([
-      ['日付', '区分', '内容', '金額'],
-      ...extraRows,
-      ['合計', '', '', extraTotal]
-    ]);
-    extraWs['!cols'] = [
-      { wch: 15 }, { wch: 18 }, { wch: 40 }, { wch: 20 }
-    ];
-    extraWs['!rows'] = Array.from({ length: extraRows.length + 2 }, (_, idx) => ({
-      hpt: idx === 0 ? 32 : idx === extraRows.length + 1 ? 30 : 25
-    }));
-    setRowFormats(extraWs, 1, extraRows.length + 1, [3], yenFormat);
-
-    styleUsedRange(extraWs);
-    styleTableHeader(extraWs, 'A1:D1');
-    if (extraRows.length > 0) {
-      setBodyBorders(extraWs, `A2:D${extraRows.length + 1}`);
-      for (let r = 2; r <= extraRows.length + 1; r++) {
-        if (r % 2 === 0) styleRange(extraWs, `A${r}:D${r}`, { fill: { fgColor: { rgb: colors.veryLightBlue } } });
-      }
+    try {
+      const { downloadSiteWorkbook } = await import('./site-excel-export');
+      await downloadSiteWorkbook({name:locName, summary:summaryRows, daily:dailyRows, dailyTotal:dailyTotalRow, people:peopleSheetRows, workerCount:workerRows.length, disposal:disposalSheetRows, scrap:scrapSheetRows, extra:[...extraRows,['合計','','',extraTotal]]});
+    } catch (error) {
+      console.error('現場集計Excel出力エラー', error);
+      alert('現場集計Excelの出力に失敗しました。再度お試しください。');
     }
-    styleTotalRow(extraWs, `A${extraRows.length + 2}:D${extraRows.length + 2}`);
-
-    XLSX.utils.book_append_sheet(workbook, extraWs, 'その他経費');
-
-    workbook.Props = {
-      Title: `${locName} 現場完了・集計資料`,
-      Subject: '現場日報・原価集計',
-      Author: '株式会社大和',
-      CreatedDate: new Date()
-    };
-
-    const safeFileName = locName.replace(/[\\/:*?"<>|]/g, '_');
-    XLSX.writeFile(workbook, `${safeFileName}_現場完了集計.xlsx`);
   };
 
   const getDaysInMonth = (yearMonthStr: string) => {
