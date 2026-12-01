@@ -602,11 +602,10 @@ export default function AdminPage() {
   const [deletingCompletedSite, setDeletingCompletedSite] = useState<string | null>(null);
 
   const [editingCostFields, setEditingCostFields] = useState<any>({});
-  const [showAdminSection, setShowAdminSection] = useState(false);
   // マスタ画面の表示選択のみ。登録済みデータや保存形式には影響させない。
-  const [selectedMasterPanel, setSelectedMasterPanel] = useState<string>('');
+  const [selectedMasterPanel, setSelectedMasterPanel] = useState<string>('workers');
   // 退職者を削除・移動せず、作業員マスタの表示だけ切り替える。
-  const [workerMasterView, setWorkerMasterView] = useState<'active' | 'retired'>('active');
+  const [workerMasterView, setWorkerMasterView] = useState<'active' | 'retired' | 'all'>('active');
   // マスタ保存の表示状態。保存内容・保存方法は従来どおり。
   const [masterSavingKey, setMasterSavingKey] = useState('');
   const [masterSavedNotice, setMasterSavedNotice] = useState('');
@@ -2602,7 +2601,6 @@ export default function AdminPage() {
       // authRole 未確定の瞬間に走らないようにする。
       setAuthRole(role);
       setIsAuthed(true);
-      setShowAdminSection(false);
       if (typeof window !== 'undefined') {
         sessionStorage.setItem('yamato-admin-auth', role);
         sessionStorage.setItem('yamato-admin-token', targetPassword);
@@ -7148,7 +7146,9 @@ export default function AdminPage() {
   };
 
   const openCustomMachineMaster = (source: 'general' | 'ishikawa') => {
-    setShowAdminSection(true);
+    if (!confirmUnsavedBeforeAction('マスタ登録へ移動する')) return;
+    setAdminNavView('master');
+    setSelectedMasterPanel(source === 'ishikawa' ? 'ishikawa-group' : 'leaseMasterUnified');
     setTimeout(() => {
       document.getElementById(source === 'ishikawa' ? 'master-ishikawa-group' : 'master-leaseMasterUnified')
         ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -8116,7 +8116,6 @@ export default function AdminPage() {
   const openAdminNavView = (view: typeof adminNavView) => {
     if (!confirmUnsavedBeforeAction('別の管理メニューへ移動する')) return;
     setAdminNavView(view);
-    if (view === 'master') setShowAdminSection(true);
     if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -8501,7 +8500,7 @@ export default function AdminPage() {
               <div className="flex items-center gap-3"><span className="text-2xl">📢</span><span className="font-black text-slate-950">日報入力者へ知らせる</span></div>
               <p className="mt-2 text-sm text-slate-600">全員・1人・複数人を選んで入力画面へお知らせを表示します。</p>
             </button>
-            <button type="button" onClick={() => { setShowAdminSection(true); setTimeout(() => document.getElementById('admin-master')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); }} className="group rounded-2xl border-2 border-violet-200 bg-violet-50/60 p-4 text-left hover:bg-violet-50 hover:border-violet-300 transition">
+            <button type="button" onClick={() => openAdminNavView('master')} className="group rounded-2xl border-2 border-violet-200 bg-violet-50/60 p-4 text-left hover:bg-violet-50 hover:border-violet-300 transition">
               <div className="flex items-center gap-3"><span className="text-2xl">⚙️</span><span className="font-black text-slate-950">項目・単価を登録する</span></div>
               <p className="mt-2 text-sm text-slate-600">作業員、業者、リース、処分場、単価などの日報用マスタを登録します。</p>
             </button>
@@ -10932,56 +10931,15 @@ export default function AdminPage() {
       {/* マスタ登録・単価設定エリア（管理者のみ） */}
       {authRole === 'admin' && (
         <div id="admin-master" className={`${adminViewClass('master')} scroll-mt-6 bg-white rounded-2xl shadow-sm border border-slate-200`}>
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => { if (!showAdminSection || confirmUnsavedBeforeAction('マスタ登録を閉じる')) setShowAdminSection(!showAdminSection); }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                if (!showAdminSection || confirmUnsavedBeforeAction('マスタ登録を閉じる')) setShowAdminSection(!showAdminSection);
-              }
-            }}
-            className="flex justify-between items-center flex-wrap gap-4 bg-slate-100 px-4 md:px-8 py-4 md:py-5 cursor-pointer select-none"
-          >
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-xl md:text-2xl font-bold text-slate-900">⚙️ 日報で使う項目・単価を登録</h2>
-                <span title="日報で選択する業者・機械・処分場・単価などの基礎情報を登録する場所です。" className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-slate-700 text-xs font-black cursor-help">？</span>
-              </div>
-              <p className="text-sm md:text-base text-slate-700 mt-1">作業員・職長・車両・重機・外注・処分場などの登録と単価設定</p>
-            </div>
-            <button 
-              onClick={(e) => {
-                e.stopPropagation();
-                if (!showAdminSection || confirmUnsavedBeforeAction('マスタ登録を閉じる')) setShowAdminSection(!showAdminSection);
-              }}
-              className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-4 py-2.5 rounded-xl font-bold text-sm transition shadow-sm"
-            >
-              {showAdminSection ? '⚙️ 設定エリアを隠す ▲' : '⚙️ 設定エリアを開く ▼'}
-            </button>
-          </div>
-
-          {showAdminSection && (
             <div className="p-3 lg:p-4">
-              <div className="max-w-[1360px] mx-auto">
+              <div className="max-w-[1180px] mx-auto">
               <div id="master-navigation-start" className="scroll-mt-2" />
-              <div className="sticky top-0 z-30 mb-4 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm">
+              <div className="mb-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2 mb-2">
-                  <h3 className="text-sm font-bold text-slate-900">マスタ選択</h3>
-                  {selectedMasterPanel && (() => {
-                    const key = selectedMasterPanel === 'leaseVendors' ? 'leaseMasterUnified' : selectedMasterPanel;
-                    return <div className="flex flex-wrap items-center justify-end gap-2">
-                      {renderMasterSaveStatus(key)}
-                      <button type="button" disabled={!!masterSavingKey} onClick={() => {
-                        if (key === 'leaseMasterUnified') void saveUnifiedLeaseMaster();
-                        else if (key === 'ishikawa-group') void saveUnifiedIshikawaLeaseMaster();
-                        else void saveMaster(key);
-                      }} className="rounded-md bg-blue-700 px-4 py-1.5 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">{masterSavingKey === key ? '保存中…' : '保存'}</button>
-                    </div>;
-                  })()}
+                  <h3 className="text-lg font-bold text-slate-900">マスタ選択</h3>
+
                 </div>
-                <div className="flex flex-wrap items-start gap-x-4 gap-y-2 max-h-[26vh] overflow-y-auto">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                   {[
                     { title: '👷 人・基本情報', tone: 'blue', items: [
                       ['作業員', 'workers'], ['職長', 'managers'], ['職種', 'jobTypes'], ['現場', 'locations']
@@ -10990,18 +10948,15 @@ export default function AdminPage() {
                       ['外注会社', 'subcontractors'], ['自社車両', 'vehicles'], ['自社重機', 'companyMachines']
                     ] },
                     { title: '🚜 リース', tone: 'amber', items: [
-                      ['リース業者', 'leaseVendors'], ['リースマスタ', 'leaseMasterUnified']
-                    ] },
-                    { title: '🗾 石川県用', tone: 'indigo', items: [
-                      ['石川県用リースマスタ', 'ishikawa-group']
+                      ['リース業者', 'leaseVendors'], ['リースマスタ', 'leaseMasterUnified'], ['石川県用リースマスタ', 'ishikawa-group']
                     ] },
                     { title: '🗑️ 処分・売却', tone: 'rose', items: [
                       ['処分場', 'disposalLocations'], ['スクラップ', 'scrapLocations']
                     ] },
                   ].map((group:any) => (
-                    <div key={group.title} className="min-w-0">
-                      <div className="text-[11px] font-semibold text-slate-500 mb-1">{group.title}</div>
-                      <div className="flex flex-wrap gap-1">
+                    <div key={group.title} className="min-w-0 rounded-xl bg-slate-100 p-3">
+                      <div className="text-base font-bold text-slate-800 mb-2">{group.title}</div>
+                      <div className="flex flex-wrap gap-2">
                         {group.items.map(([label, key]: string[]) => (
                           <button
                             key={key}
@@ -11017,7 +10972,7 @@ export default function AdminPage() {
                               }, 80);
                             }}
                             aria-pressed={selectedMasterPanel === key}
-                            className={`min-h-[34px] px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors border whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${selectedMasterPanel === key ? 'bg-blue-700 border-blue-700 text-white' : 'bg-white hover:bg-blue-50 text-slate-700 border-slate-200 hover:border-blue-300'}`}
+                            className={`flex-1 min-h-[44px] px-3 py-2 rounded-lg text-[15px] font-bold transition-colors border whitespace-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${selectedMasterPanel === key ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white hover:bg-blue-50 text-slate-800 border-slate-300 hover:border-blue-300'}`}
                           >
                             <span>{label}</span>
                           </button>
@@ -11029,11 +10984,20 @@ export default function AdminPage() {
 
               </div>
 
-              {!selectedMasterPanel && (
-                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-5 py-8 text-center font-bold text-slate-500 mb-5">
-                  上のボタンから登録・確認したい項目を選択してください。
-                </div>
-              )}
+              <div className="sticky top-0 z-30 flex flex-wrap justify-between items-center gap-2 bg-white/95 border border-slate-200 px-3 py-2 mb-3 rounded-lg">
+                <span className="text-sm font-bold text-slate-600">{({workers:'作業員',managers:'職長',jobTypes:'職種',locations:'現場',subcontractors:'外注会社',vehicles:'自社車両',companyMachines:'自社重機',leaseVendors:'リース業者',leaseMasterUnified:'リースマスタ','ishikawa-group':'石川県用リースマスタ',disposalLocations:'処分場',scrapLocations:'スクラップ'} as Record<string,string>)[selectedMasterPanel] || 'マスタ'}　<span className="text-xs font-normal">追加・編集後は保存</span></span>
+                  {selectedMasterPanel && (() => {
+                    const key = selectedMasterPanel === 'leaseVendors' ? 'leaseMasterUnified' : selectedMasterPanel;
+                    return <div className="flex flex-wrap items-center justify-end gap-2">
+                      {renderMasterSaveStatus(key)}
+                      <button type="button" disabled={!!masterSavingKey} onClick={() => {
+                        if (key === 'leaseMasterUnified') void saveUnifiedLeaseMaster();
+                        else if (key === 'ishikawa-group') void saveUnifiedIshikawaLeaseMaster();
+                        else void saveMaster(key);
+                      }} className="rounded-md bg-blue-700 px-4 py-1.5 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">{masterSavingKey === key ? '保存中…' : '保存'}</button>
+                    </div>;
+                  })()}
+              </div>
 
               <div id="master-leaseMasterUnified" className={`${selectedMasterPanel === 'leaseMasterUnified' || selectedMasterPanel === 'leaseVendors' ? '' : 'hidden'} mb-5 scroll-mt-6 p-4 rounded-2xl border-2 border-slate-200 bg-white space-y-4 shadow-sm` }>
                 <div className="flex justify-between items-start gap-3 pb-3 border-b border-slate-200">
@@ -11082,21 +11046,20 @@ export default function AdminPage() {
                       <span className="text-[11px] font-bold text-slate-800 bg-white border border-slate-200 rounded-lg px-2 py-1">標準・常設</span>
                     </div>
                     {(settings.leaseVendors || []).map((vendor:any, vendorIdx:number) => (
-                      <div key={`${vendor.name || ''}_${vendorIdx}`} className="flex items-center gap-2 p-2 rounded-xl border border-slate-200 bg-slate-50">
+                      <details key={`leaseVendors_${vendorIdx}`} className="rounded-lg border border-slate-200 bg-white"><summary className="list-none cursor-pointer flex items-center justify-between gap-2 px-3 py-3 [&::-webkit-details-marker]:hidden"><span className="min-w-0 break-words text-sm font-medium">{vendor.name || '名称未入力'}</span><span className="shrink-0 text-xs text-blue-700 border border-blue-200 rounded px-2 py-1">編集 ▼</span></summary><div className="flex flex-wrap items-center gap-2 p-3 border-t border-slate-200">
                         <input
                           type="text"
                           value={vendor.name || ''}
                           onChange={(e)=>updateItemField('leaseVendors', vendorIdx, 'name', e.target.value)}
                           className="flex-1 min-w-0 p-2 border border-slate-300 rounded-lg text-sm font-bold bg-white"
                         />
-                        <button type="button" onClick={() => deleteMaster('leaseVendors', vendorIdx)} className="text-rose-700 hover:text-white font-bold text-xs px-2.5 py-2 bg-rose-50 hover:bg-rose-600 border border-rose-200 rounded-lg transition whitespace-nowrap">🗑 削除</button>
-                      </div>
+                        <button type="button" onClick={() => deleteMaster('leaseVendors', vendorIdx)} className="text-rose-700 hover:text-white font-bold text-xs px-2.5 py-2 bg-rose-50 hover:bg-rose-600 border border-rose-200 rounded-lg transition whitespace-nowrap">🗑 削除</button></div></details>
                     ))}
                   </div>
                 </div></details>
 
-                <details className="rounded-lg border border-slate-200 bg-white"><summary className="cursor-pointer list-none px-3 py-2 text-sm font-bold text-blue-700 hover:bg-blue-50 [&::-webkit-details-marker]:hidden">＋ リース品を新規追加 <span className="text-xs font-normal text-slate-500">（開く／閉じる）</span></summary><div className="p-3 border-t border-slate-200">
-                  <div className="grid grid-cols-[1.15fr_1fr_1.35fr_0.75fr_110px] gap-2.5 items-end">
+                <details className="rounded-lg border border-slate-200 bg-white"><summary className="cursor-pointer list-none w-fit ml-auto px-4 py-3 text-sm font-bold bg-slate-900 text-white hover:bg-slate-700 rounded-lg [&::-webkit-details-marker]:hidden">＋ リース品を新規追加</summary><div className="p-3 border-t border-slate-200">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
                     <label className="text-xs font-bold text-slate-600">リース業者
                       <select value={form.unifiedLeaseVendor || ''} onChange={(e)=>setForm({...form, unifiedLeaseVendor: e.target.value})} className="mt-1 w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 font-bold">
                         <option value="">リース業者を選択</option>
@@ -11153,10 +11116,10 @@ export default function AdminPage() {
                         <span className="hidden md:block text-xs text-slate-600 break-words">{row.categoryLabel}</span>
                         <span className="min-w-0 break-words font-semibold text-sm">{row.item.name || '名称未入力'}<span className="block md:hidden text-xs font-normal text-slate-500">{row.categoryLabel} / {row.item.vendor || '業者未設定'}</span></span>
                         <span className="hidden md:block text-sm text-slate-700 break-words">{row.item.vendor || '南大阪建機'}</span>
-                        <span className="text-sm text-right font-medium tabular-nums text-slate-800">¥{Number(row.item.price || 0).toLocaleString('ja-JP')}</span>
+                        <span className="text-sm text-right font-medium tabular-nums text-slate-800">{Number(row.item.price || 0).toLocaleString('ja-JP')}円</span>
                         <span className="text-xs text-center font-semibold text-blue-700 border border-blue-200 px-1.5 py-1 rounded-md">編集 ▼</span>
                       </summary>
-                      <div className="grid grid-cols-[120px_1.1fr_1.35fr_0.75fr_78px] gap-2 items-center p-2.5 rounded-xl border border-slate-200 bg-slate-50">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center p-2.5 rounded-xl border border-slate-200 bg-slate-50">
                         <span className="text-xs font-extrabold px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 text-center whitespace-nowrap">{row.categoryLabel}</span>
                         <select value={row.item.vendor || ''} onChange={(e)=>updateItemField(row.key, row.idx, 'vendor', e.target.value)} className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm font-bold bg-white min-w-0">
                           <option value="">未設定（南大阪建機扱い）</option>
@@ -11183,13 +11146,13 @@ export default function AdminPage() {
 
               {(() => {
                 const masterSections: any[] = [
-                      { title: "🏢 現場名一覧", description: "工事現場・置場の正式名、略称、請負金額などを登録します。", category: "基本情報", key: "locations", nameKey: "name", priceKey: "price", addForm: ['lName', 'lPrice'], placeholders: ["新しい現場名", "請負金額（税抜）"], type: "locations" },
-                      { title: "👤 職長一覧", description: "日報で選択する職長名を登録します。", category: "人・基本情報", key: "managers", nameKey: "name", priceKey: "price", addForm: ['mName', 'mPrice'], placeholders: ["職長名", "単価不要"], type: "managers", isNoPrice: true },
-                      { title: "👥 作業メンバー＆日額単価", description: "作業員名、日額、勤務時間、社員・実習生などの区分を登録します。", category: "人・基本情報", key: "workers", nameKey: "name", priceKey: "price", addForm: ['wName', 'wPrice'], placeholders: ["メンバー名", "日額"], type: "workers" },
-                      { title: "🏷️ 職種一覧", description: "日報で使用する作業内容・職種名を登録します。", category: "人・基本情報", key: "jobTypes", nameKey: "name", addForm: ['jName'], placeholders: ["職種名 (例: 解体工、オペなど)"], type: "jobTypes", isNoPrice: true },
-                      { title: "🏢 外注会社・作業内容・単価", description: "外注会社ごとの作業内容と単価を登録します。", category: "外注・自社保有", key: "subcontractors", isSub: true },
-                      { title: "🚚 自社車両＆日額単価", description: "自社で保有する車両と1日あたりの原価を登録します。", category: "外注・自社保有", key: "vehicles", nameKey: "name", priceKey: "price", addForm: ['vName', 'vPrice'], placeholders: ["車両名", "日額"], type: "vehicles" },
-                      { title: "🚜 自社重機＆日額単価", description: "自社で保有する重機と1日あたりの原価を登録します。", category: "外注・自社保有", key: "companyMachines", nameKey: "name", priceKey: "price", addForm: ['cmName', 'cmPrice'], placeholders: ["重機名", "日額"], type: "companyMachines" },
+                      { title: "現場マスタ", description: "工事現場・置場の正式名、略称、請負金額などを登録します。", category: "基本情報", key: "locations", nameKey: "name", priceKey: "price", addForm: ['lName', 'lPrice'], placeholders: ["新しい現場名", "請負金額（税抜）"], type: "locations" },
+                      { title: "職長マスタ", description: "日報で選択する職長名を登録します。", category: "人・基本情報", key: "managers", nameKey: "name", priceKey: "price", addForm: ['mName', 'mPrice'], placeholders: ["職長名", "単価不要"], type: "managers", isNoPrice: true },
+                      { title: "作業員マスタ", description: "作業員名、日額、勤務時間、社員・実習生などの区分を登録します。", category: "人・基本情報", key: "workers", nameKey: "name", priceKey: "price", addForm: ['wName', 'wPrice'], placeholders: ["メンバー名", "日額"], type: "workers" },
+                      { title: "職種マスタ", description: "日報で使用する作業内容・職種名を登録します。", category: "人・基本情報", key: "jobTypes", nameKey: "name", addForm: ['jName'], placeholders: ["職種名 (例: 解体工、オペなど)"], type: "jobTypes", isNoPrice: true },
+                      { title: "外注会社マスタ", description: "外注会社ごとの作業内容と単価を登録します。", category: "外注・自社保有", key: "subcontractors", isSub: true },
+                      { title: "自社車両マスタ", description: "自社で保有する車両と1日あたりの原価を登録します。", category: "外注・自社保有", key: "vehicles", nameKey: "name", priceKey: "price", addForm: ['vName', 'vPrice'], placeholders: ["車両名", "日額"], type: "vehicles" },
+                      { title: "自社重機マスタ", description: "自社で保有する重機と1日あたりの原価を登録します。", category: "外注・自社保有", key: "companyMachines", nameKey: "name", priceKey: "price", addForm: ['cmName', 'cmPrice'], placeholders: ["重機名", "日額"], type: "companyMachines" },
                       { title: "🗾 （石川県）重機＆日額単価", description: "石川県出張で使用するリース重機の日額を登録します。業者は上の「石川県用リース業者マスタ」から選択します。", category: "石川県用", key: "ishikawaHeavy", nameKey: "name", priceKey: "price", addForm: ['ihName', 'ihPrice'], placeholders: ["重機名", "日額"], type: "ishikawaHeavy", isIshikawa: true, isLeaseMaster: true },
                       { title: "🗾 （石川県）アタッチメント＆日額単価", description: "石川県出張で使用するアタッチメントの日額を登録します。業者は上の「石川県用リース業者マスタ」から選択します。", category: "石川県用", key: "ishikawaAttach", nameKey: "name", priceKey: "price", addForm: ['iaName', 'iaPrice'], placeholders: ["アタッチメント名", "日額"], type: "ishikawaAttach", isIshikawa: true, isLeaseMaster: true },
                       { title: "🗾 （石川県）その他機械・機器＆日額単価", description: "石川県出張で使用するその他機器の日額を登録します。業者は上の「石川県用リース業者マスタ」から選択します。", category: "石川県用", key: "ishikawaOther", nameKey: "name", priceKey: "price", addForm: ['ioName', 'ioPrice'], placeholders: ["機械・機器名", "日額"], type: "ishikawaOther", isIshikawa: true, isLeaseMaster: true },
@@ -11212,33 +11175,33 @@ export default function AdminPage() {
                               </div>
 
                               <details className="group rounded-lg border border-slate-200 bg-white">
-                                <summary className="cursor-pointer list-none px-3 py-2 text-sm font-bold text-blue-700 hover:bg-blue-50 [&::-webkit-details-marker]:hidden">＋ 新規登録 <span className="text-xs font-normal text-slate-500">（クリックで開く／閉じる）</span></summary>
-                                <div className="p-2 border-t border-slate-200">
-
+                                <summary className="cursor-pointer list-none w-fit ml-auto px-4 py-3 text-sm font-bold bg-slate-900 text-white hover:bg-slate-700 rounded-lg [&::-webkit-details-marker]:hidden">＋ 新規登録</summary>
+                                <div className="p-3 border-t border-slate-200">
+                                <p className="text-sm text-slate-600 mb-3">必要な項目を入力し「＋追加」を押してください。最後に上の「保存」で登録が確定します。</p>
                               {sec.isSub ? (
-                                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_150px_96px] gap-2 items-end bg-white p-3 rounded-xl border-2 border-dashed border-slate-300">
-                                  <input type="text" placeholder="外注会社名" value={form.subComp || ''} className="w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, subComp: e.target.value})} />
-                                  <input type="text" placeholder="作業内容" value={form.subTask || ''} className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, subTask: e.target.value})} />
-                                  <input type="number" placeholder="単価" value={form.subPrice || ''} className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium text-right" onChange={e=>setForm({...form, subPrice: e.target.value})} />
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end bg-white p-3 rounded-xl border-2 border-dashed border-slate-300">
+                                  <label className="block min-w-0 text-sm font-medium text-slate-700"><span className="block mb-1">外注会社名</span><input type="text" placeholder="外注会社名" value={form.subComp || ''} className="w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, subComp: e.target.value})} /></label>
+                                  <label className="block min-w-0 text-sm font-medium text-slate-700"><span className="block mb-1">作業内容</span><input type="text" placeholder="作業内容" value={form.subTask || ''} className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, subTask: e.target.value})} /></label>
+                                  <label className="block min-w-0 text-sm font-medium text-slate-700"><span className="block mb-1">単価</span><input type="number" placeholder="単価" value={form.subPrice || ''} className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium text-right" onChange={e=>setForm({...form, subPrice: e.target.value})} /></label>
                                   <button onClick={() => addMaster('subcontractors', {company: form.subComp, task: form.subTask, price: Number(form.subPrice)||0}, ['subComp', 'subTask', 'subPrice'])} className="h-[42px] bg-slate-800 hover:bg-slate-900 text-white px-3 rounded-xl font-bold text-sm shadow-sm transition text-center">＋ 追加</button>
                                 </div>
                               ) : sec.isDisp ? (
-                                <div className="grid grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_90px_140px_96px] gap-2 items-end bg-white p-3 rounded-xl border-2 border-dashed border-slate-300">
-                                  <input type="text" placeholder="処分場名" value={form.dLoc || ''} className="w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, dLoc: e.target.value})} />
-                                  <input type="text" placeholder="品目" value={form.dItem || ''} className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, dItem: e.target.value})} />
-                                  <input type="text" placeholder="単位" value={form.dUnit || ''} className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, dUnit: e.target.value})} />
-                                  <input type="number" placeholder="単価" value={form.dPrice || ''} className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium text-right" onChange={e=>setForm({...form, dPrice: e.target.value})} />
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end bg-white p-3 rounded-xl border-2 border-dashed border-slate-300">
+                                  <label className="block min-w-0 text-sm font-medium text-slate-700"><span className="block mb-1">処分場名</span><input type="text" placeholder="処分場名" value={form.dLoc || ''} className="w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, dLoc: e.target.value})} /></label>
+                                  <label className="block min-w-0 text-sm font-medium text-slate-700"><span className="block mb-1">品目</span><input type="text" placeholder="品目" value={form.dItem || ''} className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, dItem: e.target.value})} /></label>
+                                  <label className="block min-w-0 text-sm font-medium text-slate-700"><span className="block mb-1">単位</span><input type="text" placeholder="単位" value={form.dUnit || ''} className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, dUnit: e.target.value})} /></label>
+                                  <label className="block min-w-0 text-sm font-medium text-slate-700"><span className="block mb-1">単価</span><input type="number" placeholder="単価" value={form.dPrice || ''} className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium text-right" onChange={e=>setForm({...form, dPrice: e.target.value})} /></label>
                                   <button onClick={() => addMaster(sec.key, {location: form.dLoc, item: form.dItem, unit: form.dUnit || 't', price: Number(form.dPrice)||0}, ['dLoc', 'dItem', 'dUnit', 'dPrice'])} className="h-[42px] bg-slate-800 hover:bg-slate-900 text-white px-3 rounded-xl font-bold text-sm shadow-sm transition text-center">＋ 追加</button>
                                 </div>
                               ) : sec.isScrap ? (
-                                <div className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_110px_96px] gap-2 items-end bg-white p-3 rounded-xl border-2 border-dashed border-slate-300">
-                                  <input type="text" placeholder="スクラップ場名" value={form.sLoc || ''} className="w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, sLoc: e.target.value})} />
-                                  <input type="text" placeholder="品目" value={form.sItem || ''} className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, sItem: e.target.value})} />
-                                  <input type="text" placeholder="単位" value={form.sUnit || ''} className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, sUnit: e.target.value})} />
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end bg-white p-3 rounded-xl border-2 border-dashed border-slate-300">
+                                  <label className="block min-w-0 text-sm font-medium text-slate-700"><span className="block mb-1">スクラップ場名</span><input type="text" placeholder="スクラップ場名" value={form.sLoc || ''} className="w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, sLoc: e.target.value})} /></label>
+                                  <label className="block min-w-0 text-sm font-medium text-slate-700"><span className="block mb-1">品目</span><input type="text" placeholder="品目" value={form.sItem || ''} className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, sItem: e.target.value})} /></label>
+                                  <label className="block min-w-0 text-sm font-medium text-slate-700"><span className="block mb-1">単位</span><input type="text" placeholder="単位" value={form.sUnit || ''} className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, sUnit: e.target.value})} /></label>
                                   <button onClick={() => addMaster(sec.key, {location: form.sLoc, item: form.sItem, unit: form.sUnit || 'kg'}, ['sLoc', 'sItem', 'sUnit'])} className="h-[42px] bg-slate-800 hover:bg-slate-900 text-white px-3 rounded-xl font-bold text-sm shadow-sm transition text-center">＋ 追加</button>
                                 </div>
                               ) : sec.isLeaseMaster ? (
-                                <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1.35fr)_150px_96px] gap-2 items-end bg-white p-3 rounded-xl border-2 border-dashed border-slate-300">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end bg-white p-3 rounded-xl border-2 border-dashed border-slate-300">
                                   <select
                                     value={form[`${sec.key}Vendor`] || ''}
                                     onChange={(e) => setForm({ ...form, [`${sec.key}Vendor`]: e.target.value })}
@@ -11249,8 +11212,8 @@ export default function AdminPage() {
                                       <option key={`${vendor.name || ''}_${vendorIdx}`} value={vendor.name || ''}>{vendor.name || ''}</option>
                                     ))}
                                   </select>
-                                  <input type="text" placeholder={sec.placeholders[0]} value={form[sec.addForm[0]] || ''} className="w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, [sec.addForm[0]]: e.target.value})} />
-                                  <input type="number" placeholder={sec.placeholders[1]} value={form[sec.addForm[1]] || ''} className="w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, [sec.addForm[1]]: e.target.value})} />
+                                  <label className="block min-w-0 text-sm font-medium text-slate-700"><span className="block mb-1">{sec.placeholders[0]}</span><input type="text" placeholder={sec.placeholders[0]} value={form[sec.addForm[0]] || ''} className="w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, [sec.addForm[0]]: e.target.value})} /></label>
+                                  <label className="block min-w-0 text-sm font-medium text-slate-700"><span className="block mb-1">{sec.placeholders[1]}</span><input type="number" placeholder={sec.placeholders[1]} value={form[sec.addForm[1]] || ''} className="w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, [sec.addForm[1]]: e.target.value})} /></label>
                                   <button onClick={() => {
                                     const vendor = String(form[`${sec.key}Vendor`] || '').trim();
                                     if (!vendor) return alert('リース業者を選択してください。');
@@ -11258,8 +11221,8 @@ export default function AdminPage() {
                                   }} className="h-[42px] bg-slate-800 hover:bg-slate-900 text-white px-3 rounded-xl font-bold text-sm shadow-sm transition text-center">＋ 追加</button>
                                 </div>
                               ) : sec.isNoPrice ? (
-                                <div className="grid grid-cols-[1fr_100px] gap-2 items-end bg-white p-3 rounded-xl border-2 border-dashed border-slate-300">
-                                  <input type="text" placeholder={sec.placeholders[0]} value={form[sec.addForm[0]] || ''} className="w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, [sec.addForm[0]]: e.target.value})} />
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end bg-white p-3 rounded-xl border-2 border-dashed border-slate-300">
+                                  <label className="block min-w-0 text-sm font-medium text-slate-700"><span className="block mb-1">{sec.placeholders[0]}</span><input type="text" placeholder={sec.placeholders[0]} value={form[sec.addForm[0]] || ''} className="w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, [sec.addForm[0]]: e.target.value})} /></label>
                                   <button onClick={() => addMaster(sec.key, {name: form[sec.addForm[0]]}, [sec.addForm[0]])} className="h-[42px] bg-slate-800 hover:bg-slate-900 text-white px-3 rounded-xl font-bold text-sm shadow-sm transition text-center">＋ 追加</button>
                                 </div>
                               ) : sec.key === 'locations' ? (
@@ -11524,9 +11487,9 @@ export default function AdminPage() {
                                   </button>
                                 </div>
                               ) : (
-                                <div className="grid grid-cols-[minmax(0,1fr)_150px_96px] gap-2 items-end bg-white p-3 rounded-xl border-2 border-dashed border-slate-300">
-                                  <input type="text" placeholder={sec.placeholders[0]} value={form[sec.addForm[0]] || ''} className="w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, [sec.addForm[0]]: e.target.value})} />
-                                  <input type="number" placeholder={sec.placeholders[1]} value={form[sec.addForm[1]] || ''} className="w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium text-right" onChange={e=>setForm({...form, [sec.addForm[1]]: e.target.value})} />
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end bg-white p-3 rounded-xl border-2 border-dashed border-slate-300">
+                                  <label className="block min-w-0 text-sm font-medium text-slate-700"><span className="block mb-1">{sec.placeholders[0]}</span><input type="text" placeholder={sec.placeholders[0]} value={form[sec.addForm[0]] || ''} className="w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium" onChange={e=>setForm({...form, [sec.addForm[0]]: e.target.value})} /></label>
+                                  <label className="block min-w-0 text-sm font-medium text-slate-700"><span className="block mb-1">{sec.placeholders[1]}</span><input type="number" placeholder={sec.placeholders[1]} value={form[sec.addForm[1]] || ''} className="w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 focus:bg-white focus:outline-none font-medium text-right" onChange={e=>setForm({...form, [sec.addForm[1]]: e.target.value})} /></label>
                                   <button onClick={() => addMaster(sec.key, {name: form[sec.addForm[0]], price: Number(form[sec.addForm[1]])||0, isFinished: false}, sec.addForm)} className="h-[42px] bg-slate-800 hover:bg-slate-900 text-white px-3 rounded-xl font-bold text-sm shadow-sm transition text-center">＋ 追加</button>
                                 </div>
                               )}
@@ -11547,14 +11510,15 @@ export default function AdminPage() {
                                 const today = new Date().toLocaleDateString('sv-SE');
                                 const workers = Array.isArray(settings.workers) ? settings.workers : [];
                                 const retired = workers.filter((w: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(w?.retirementDate || '')) && String(w.retirementDate) < today).length;
-                                return <div className="grid grid-cols-2 gap-2" role="group" aria-label="在籍者と退職者の切り替え">
+                                return <div className="grid grid-cols-3 gap-2" role="group" aria-label="在籍者と退職者の切り替え">
                                   <button type="button" aria-pressed={workerMasterView === 'active'} onClick={() => setWorkerMasterView('active')} className={`rounded-xl border px-3 py-2.5 text-sm font-bold ${workerMasterView === 'active' ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-300 text-slate-700'}`}>在籍者（{workers.length - retired}名）</button>
                                   <button type="button" aria-pressed={workerMasterView === 'retired'} onClick={() => setWorkerMasterView('retired')} className={`rounded-xl border px-3 py-2.5 text-sm font-bold ${workerMasterView === 'retired' ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-300 text-slate-700'}`}>退職者（{retired}名）</button>
+                                  <button type="button" aria-pressed={workerMasterView === 'all'} onClick={() => setWorkerMasterView('all')} className={`rounded-xl border px-3 py-2.5 text-sm font-bold ${workerMasterView === 'all' ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-300 text-slate-700'}`}>すべて（{workers.length}名）</button>
                                 </div>;
                               })()}
                               <input type="search" aria-label={`${sec.title}の登録済みマスタを検索`} placeholder="🔎 登録済みマスタを検索（名前・品目など）" value={masterListSearch[sec.key] || ''} onChange={(e) => setMasterListSearch(prev => ({ ...prev, [sec.key]: e.target.value }))} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200" />
                               <div className="bg-white border border-slate-200 rounded-lg divide-y divide-slate-200">
-                              <div className="flex items-center gap-3 bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700"><span className="w-10 shrink-0">No.</span><span className="flex-1">名称・内容</span>{!sec.isNoPrice && <span className="hidden sm:block w-28 text-right">単価</span>}<span className="w-20 shrink-0 text-center">操作</span></div>
+                              <div className="flex items-center gap-3 bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700"><span className="w-8 shrink-0">No.</span><span className="flex-1">名称・内容</span>{sec.key === 'workers' && <span className="hidden md:block w-28 shrink-0">所属区分</span>}{sec.key === 'locations' && <span className="hidden md:block w-24 shrink-0">状態</span>}{(sec.isDisp || sec.isScrap) && <span className="hidden md:block w-16 shrink-0">単位</span>}{!sec.isNoPrice && !sec.isScrap && <span className="hidden sm:block w-28 text-right">単価</span>}<span className="w-20 shrink-0 text-center">操作</span></div>
                               {(settings[sec.key] || []).length === 0 ? (
                                 <p className="text-sm text-slate-400 text-center py-4">登録データがありません</p>
                               ) : (
@@ -11563,20 +11527,23 @@ export default function AdminPage() {
                                   if (sec.key === 'workers') {
                                     const today = new Date().toLocaleDateString('sv-SE');
                                     const retired = /^\d{4}-\d{2}-\d{2}$/.test(String(item?.retirementDate || '')) && String(item.retirementDate) < today;
-                                    if (retired !== (workerMasterView === 'retired')) return false;
+                                    if (workerMasterView !== 'all' && retired !== (workerMasterView === 'retired')) return false;
                                   }
                                   const term = String(masterListSearch[sec.key] || '').trim().toLocaleLowerCase();
                                   return !term || [item?.name, item?.company, item?.task, item?.location, item?.item, item?.vendor, item?.price, typeof item === 'string' ? item : ''].some(v => String(v ?? '').toLocaleLowerCase().includes(term));
                                 }).map(({item, idx}:any)=>(
                                   <details key={`${sec.key}_${idx}`} className="group bg-white even:bg-slate-50/60 open:bg-white">
-                                    <summary className="list-none cursor-pointer px-3 py-2 flex items-center gap-3 hover:bg-blue-50/60 select-none [&::-webkit-details-marker]:hidden">
-                                      <span className="shrink-0 text-[11px] text-slate-400 w-10">{idx + 1}.</span>
-                                      <span className="flex-1 min-w-0 break-words text-sm font-medium text-slate-800">{sec.isSub ? `${item.company || '未入力'} / ${item.task || ''}` : (sec.isDisp || sec.isScrap) ? `${item.location || '未入力'} / ${item.item || ''}` : (typeof item === 'string' ? item : (item?.name || '名称未入力'))}</span>
-                                      {!sec.isNoPrice && <span className="hidden sm:block w-28 shrink-0 text-right text-sm tabular-nums text-slate-700">{item?.price === undefined ? '—' : `¥${Number(item.price || 0).toLocaleString('ja-JP')}`}</span>}
+                                    <summary className="list-none cursor-pointer px-3 py-3 flex items-center gap-3 hover:bg-blue-50/60 select-none [&::-webkit-details-marker]:hidden">
+                                      <span className="shrink-0 text-[11px] text-slate-500 w-8">{idx + 1}.</span>
+                                      <span className="flex-1 min-w-0 break-words text-sm font-medium text-slate-800">{sec.isSub ? `${item.company || '未入力'} / ${item.task || ''}` : (sec.isDisp || sec.isScrap) ? `${item.location || '未入力'} / ${item.item || ''}` : (typeof item === 'string' ? item : (item?.name || '名称未入力'))}<span className="block md:hidden text-xs font-normal text-slate-600 mt-0.5">{sec.key === 'workers' ? (({yamato:'大和社員',trainee:'実習生',none:'その他'} as Record<string,string>)[getWorkerCalendarTypeOnDate(item, new Date().toLocaleDateString('sv-SE'))] || 'その他') : sec.key === 'locations' ? (item?.isFinished ? '完了済み' : '未完了') : (sec.isDisp || sec.isScrap) ? (item?.unit || '') : ''}{!sec.isNoPrice && !sec.isScrap && item?.price !== undefined && <span className="sm:hidden">　{Number(item.price || 0).toLocaleString('ja-JP')}円</span>}</span></span>
+                                      {sec.key === 'workers' && <span className="hidden md:block w-28 shrink-0 text-sm text-slate-700">{({yamato:'大和社員',trainee:'実習生',none:'その他'} as Record<string,string>)[getWorkerCalendarTypeOnDate(item, new Date().toLocaleDateString('sv-SE'))] || 'その他'}<span className="block text-xs text-slate-500">{isWorkerRetiredOnDate(item, new Date().toLocaleDateString('sv-SE')) ? '退職済み' : '在籍中'}</span></span>}
+                                      {sec.key === 'locations' && <span className="hidden md:block w-24 shrink-0 text-sm text-slate-700">{item?.isFinished ? '完了済み' : '未完了'}</span>}
+                                      {(sec.isDisp || sec.isScrap) && <span className="hidden md:block w-16 shrink-0 text-sm text-slate-700 break-words">{item?.unit || '—'}</span>}
+                                      {!sec.isNoPrice && !sec.isScrap && <span className="hidden sm:block w-28 shrink-0 text-right text-sm tabular-nums text-slate-700">{item?.price === undefined ? '—' : `${Number(item.price || 0).toLocaleString('ja-JP')}円`}</span>}
                                       <span className="w-20 text-center shrink-0 rounded-md bg-white text-blue-700 border border-blue-200 px-2 py-1 text-xs font-semibold group-open:bg-blue-600 group-open:text-white">編集 <span className="group-open:hidden">▼</span><span className="hidden group-open:inline">▲</span></span>
                                     </summary>
                                     <div className="flex flex-col gap-3 p-3.5 border-t border-slate-200">
-                                    <div className="flex justify-between items-start gap-3 border-b border-slate-100 pb-2.5">
+                                    <div className="flex flex-wrap justify-between items-start gap-3 border-b border-slate-100 pb-2.5">
                                       <div className="min-w-0 flex items-center gap-2">
                                         <span className="shrink-0 rounded-lg bg-slate-800 text-white text-[11px] font-black px-2 py-1">No.{idx + 1}</span>
                                         <div className="min-w-0">
@@ -11609,7 +11576,7 @@ export default function AdminPage() {
                                           </div>
                                         </div>
                                       </div>
-                                      <div className="flex items-center gap-2 shrink-0">
+                                      <div className="flex flex-wrap items-center gap-2 shrink-0">
                                         <div className="flex items-center gap-1.5">
                                         <button type="button" onClick={() => moveMasterItem(sec.key, idx, 'up')} disabled={idx === 0} className="w-7 h-7 bg-slate-200 hover:bg-slate-300 disabled:opacity-30 rounded-lg text-xs font-bold flex items-center justify-center transition" title="上へ">▲</button>
                                         <button type="button" onClick={() => moveMasterItem(sec.key, idx, 'down')} disabled={idx === (settings[sec.key] || []).length - 1} className="w-7 h-7 bg-slate-200 hover:bg-slate-300 disabled:opacity-30 rounded-lg text-xs font-bold flex items-center justify-center transition" title="下へ">▼</button>
@@ -11643,7 +11610,7 @@ export default function AdminPage() {
                                     </div>
 
                                     {sec.isSub ? (
-                                      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_160px] gap-2 items-center">
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
                                         <input type="text" value={item.company || ''} onChange={(e)=>updateItemField(sec.key, idx, 'company', e.target.value)} placeholder="会社名" className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm font-bold bg-white" />
                                         <input type="text" value={item.task || ''} onChange={(e)=>updateItemField(sec.key, idx, 'task', e.target.value)} placeholder="作業内容" className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm font-bold bg-white" />
                                         <div className="relative min-w-0">
@@ -11652,7 +11619,7 @@ export default function AdminPage() {
                                         </div>
                                       </div>
                                     ) : sec.isDisp ? (
-                                      <div className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_100px_160px] gap-2 items-center">
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
                                         <input type="text" value={item.location || ''} onChange={(e)=>updateItemField(sec.key, idx, 'location', e.target.value)} placeholder="処分場名" className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm font-bold bg-white" />
                                         <input type="text" value={item.item || ''} onChange={(e)=>updateItemField(sec.key, idx, 'item', e.target.value)} placeholder="品目" className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm font-bold bg-white" />
                                         <input type="text" value={item.unit || ''} onChange={(e)=>updateItemField(sec.key, idx, 'unit', e.target.value)} placeholder="単位" className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm font-bold bg-white" />
@@ -11662,7 +11629,7 @@ export default function AdminPage() {
                                         </div>
                                       </div>
                                     ) : sec.isScrap ? (
-                                      <div className="grid grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_120px] gap-2 items-center">
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
                                         <input type="text" value={item.location || ''} onChange={(e)=>updateItemField(sec.key, idx, 'location', e.target.value)} placeholder="スクラップ場名" className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm font-bold bg-white" />
                                         <input type="text" value={item.item || ''} onChange={(e)=>updateItemField(sec.key, idx, 'item', e.target.value)} placeholder="品目" className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm font-bold bg-white" />
                                         <input type="text" value={item.unit || ''} onChange={(e)=>updateItemField(sec.key, idx, 'unit', e.target.value)} placeholder="単位" className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm font-bold bg-white" />
@@ -12002,21 +11969,20 @@ export default function AdminPage() {
                           {(settings.ishikawaLeaseVendors || []).length === 0 ? (
                             <div className="lg:col-span-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/40 px-4 py-3 text-sm text-slate-500 text-center">石川県用リース業者はまだ登録されていません。</div>
                           ) : (settings.ishikawaLeaseVendors || []).map((vendor:any, vendorIdx:number) => (
-                            <div key={`${vendor.name || ''}_${vendorIdx}`} className="flex items-center gap-2 p-2 rounded-xl border border-slate-200 bg-slate-50/30">
+                            <details key={`ishikawaLeaseVendors_${vendorIdx}`} className="rounded-lg border border-slate-200 bg-white"><summary className="list-none cursor-pointer flex items-center justify-between gap-2 px-3 py-3 [&::-webkit-details-marker]:hidden"><span className="min-w-0 break-words text-sm font-medium">{vendor.name || '名称未入力'}</span><span className="shrink-0 text-xs text-blue-700 border border-blue-200 rounded px-2 py-1">編集 ▼</span></summary><div className="flex flex-wrap items-center gap-2 p-3 border-t border-slate-200">
                               <input
                                 type="text"
                                 value={vendor.name || ''}
                                 onChange={(e)=>updateItemField('ishikawaLeaseVendors', vendorIdx, 'name', e.target.value)}
                                 className="flex-1 min-w-0 p-2 border border-slate-300 rounded-lg text-sm font-bold bg-white"
                               />
-                              <button type="button" onClick={() => deleteMaster('ishikawaLeaseVendors', vendorIdx)} className="text-rose-700 hover:text-white font-bold text-xs px-2.5 py-2 bg-rose-50 hover:bg-rose-600 border border-rose-200 rounded-lg transition whitespace-nowrap">🗑 削除</button>
-                            </div>
+                              <button type="button" onClick={() => deleteMaster('ishikawaLeaseVendors', vendorIdx)} className="text-rose-700 hover:text-white font-bold text-xs px-2.5 py-2 bg-rose-50 hover:bg-rose-600 border border-rose-200 rounded-lg transition whitespace-nowrap">🗑 削除</button></div></details>
                           ))}
                         </div>
                       </div>
 
-                      <details className="rounded-lg border border-slate-200 bg-white"><summary className="cursor-pointer list-none px-3 py-2 text-sm font-bold text-blue-700 hover:bg-blue-50 [&::-webkit-details-marker]:hidden">＋ 石川県用リース品を新規追加 <span className="text-xs font-normal text-slate-500">（開く／閉じる）</span></summary><div className="p-3 border-t border-slate-200">
-                        <div className="grid grid-cols-[1.15fr_1fr_1.35fr_0.75fr_110px] gap-2.5 items-end">
+                      <details className="rounded-lg border border-slate-200 bg-white"><summary className="cursor-pointer list-none w-fit ml-auto px-4 py-3 text-sm font-bold bg-slate-900 text-white hover:bg-slate-700 rounded-lg [&::-webkit-details-marker]:hidden">＋ 石川県用リース品を新規追加</summary><div className="p-3 border-t border-slate-200">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
                           <label className="text-xs font-bold text-slate-600">リース業者
                             <select value={form.unifiedIshikawaLeaseVendor || ''} onChange={(e)=>setForm({...form, unifiedIshikawaLeaseVendor: e.target.value})} className="mt-1 w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 font-bold">
                               <option value="">リース業者を選択</option>
@@ -12072,10 +12038,10 @@ export default function AdminPage() {
                         <span className="hidden md:block text-xs text-slate-600 break-words">{row.categoryLabel}</span>
                         <span className="min-w-0 break-words font-semibold text-sm">{row.item.name || '名称未入力'}<span className="block md:hidden text-xs font-normal text-slate-500">{row.categoryLabel} / {row.item.vendor || '業者未設定'}</span></span>
                         <span className="hidden md:block text-sm text-slate-700 break-words">{row.item.vendor || '業者未設定'}</span>
-                        <span className="text-sm text-right font-medium tabular-nums text-slate-800">¥{Number(row.item.price || 0).toLocaleString('ja-JP')}</span>
+                        <span className="text-sm text-right font-medium tabular-nums text-slate-800">{Number(row.item.price || 0).toLocaleString('ja-JP')}円</span>
                         <span className="text-xs text-center font-semibold text-blue-700 border border-blue-200 px-1.5 py-1 rounded-md">編集 ▼</span>
                       </summary>
-                      <div id={`master-${row.key}`} className="scroll-mt-6 grid grid-cols-[120px_1.1fr_1.35fr_0.75fr_78px] gap-2 items-center p-2.5 rounded-xl border border-slate-200 bg-slate-50/30">
+                      <div id={`master-${row.key}`} className="scroll-mt-6 grid grid-cols-1 sm:grid-cols-2 gap-2 items-center p-2.5 rounded-xl border border-slate-200 bg-slate-50/30">
                               <span className="text-xs font-extrabold px-2.5 py-1.5 rounded-lg bg-indigo-100 text-slate-800 text-center whitespace-nowrap">{row.categoryLabel}</span>
                               <select value={row.item.vendor || ''} onChange={(e)=>updateItemField(row.key, row.idx, 'vendor', e.target.value)} className="w-full min-w-0 p-2.5 border border-slate-300 rounded-xl text-sm font-bold bg-white">
                                 <option value="">業者未設定</option>
@@ -12107,7 +12073,6 @@ export default function AdminPage() {
               })()}
               </div>
             </div>
-          )}
         </div>
       )}
 
