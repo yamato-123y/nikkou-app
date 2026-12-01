@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, Fragment, useRef } from 'react';
+import { cleanMiscExpenses, emptyMiscExpense, miscFields, miscText, miscTotal, miscLabel, miscAmount, readMiscExpenses } from '../lib/misc-expenses';
 import * as XLSX from 'xlsx-js-style';
 import { readCompanyCalendarHolidayPdf } from './company-calendar-pdf';
 import ScheduleEditor from './schedule-editor';
@@ -4834,6 +4835,8 @@ export default function AdminPage() {
 
     // 過去日報の単価は変更せず、保存済みの当時単価を使って
     // 「半日」「残業」だけを再計算する。
+    const hasMiscEdit = Array.isArray(editingReport.otherExpenses);
+    const nextMisc = hasMiscEdit ? miscFields(editingReport.otherExpenses) : null;
     let nextCostSnapshot = editingReport.costSnapshot;
 
     if (editingReport?.costSnapshot?.totals) {
@@ -4877,7 +4880,8 @@ export default function AdminPage() {
         workerPrices: nextWorkerPrices,
         totals: {
           ...editingReport.costSnapshot.totals,
-          lCost: nextLaborCost
+          lCost: nextLaborCost,
+          ...(nextMisc ? { oC: Number(nextMisc.otherPrice) } : {})
         }
       };
     }
@@ -4914,6 +4918,7 @@ export default function AdminPage() {
 
     const payload = {
       ...editingReport,
+      ...(nextMisc || {}),
       workerHolidayWorkHours: cleanedHolidayWorkHours,
       costSnapshot: nextCostSnapshot,
       // 日報入力側で互換用に二重保持しているリース項目も編集内容に同期
@@ -6567,7 +6572,7 @@ export default function AdminPage() {
         Number(r.unokeRegular || 0),
         Number(r.etcPrice || 0),
         Number(r.parkingPrice || 0),
-        r.otherItem || '',
+        Array.isArray(r.otherExpenses) ? readMiscExpenses(r).map(miscText).join(' / ') : r.otherItem || '',
         Number(r.otherPrice || 0),
         r.workDescription || '',
         dailyTotal
@@ -6697,7 +6702,9 @@ export default function AdminPage() {
       if (Number(r.parkingPrice || 0) !== 0) {
         extraRows.push([r.date || '', '駐車場', '駐車場代', Number(r.parkingPrice || 0)]);
       }
-      if (Number(r.otherPrice || 0) !== 0) {
+      if (Array.isArray(r.otherExpenses)) {
+        readMiscExpenses(r).forEach(row => extraRows.push([r.date || '', 'その他', miscLabel(row) + (row.price === '' ? '（金額未入力）' : ''), miscAmount(row)]));
+      } else if (Number(r.otherPrice || 0) !== 0) {
         extraRows.push([r.date || '', 'その他', r.otherItem || 'その他', Number(r.otherPrice || 0)]);
       }
     });
@@ -12388,7 +12395,7 @@ export default function AdminPage() {
                                 )}
                                 <div>ETC: <b>{formatAmount(r.etcPrice || 0)}</b></div>
                                 <div>駐車場代: <b>{formatAmount(r.parkingPrice || 0)}</b></div>
-                                {r.otherItem && <div className="col-span-2">雑費({r.otherItem}): <b>{formatAmount(r.otherPrice || 0)}</b></div>}
+                                {readMiscExpenses(r).length > 0 && <div className="col-span-2">雑費：{readMiscExpenses(r).map((row,i)=><div key={i}>{miscText(row)}</div>)}<b>合計 {formatAmount(r.otherPrice || 0)}</b></div>}
                               </div>
 
                               {(disposals.length > 0 || scraps.length > 0) && (
@@ -12627,7 +12634,7 @@ export default function AdminPage() {
                                 )}
                                 <div>ETC: <b>{formatAmount(r.etcPrice || 0)}</b></div>
                                 <div>駐車場代: <b>{formatAmount(r.parkingPrice || 0)}</b></div>
-                                {r.otherItem && <div className="col-span-2">雑費({r.otherItem}): <b>{formatAmount(r.otherPrice || 0)}</b></div>}
+                                {readMiscExpenses(r).length > 0 && <div className="col-span-2">雑費：{readMiscExpenses(r).map((row,i)=><div key={i}>{miscText(row)}</div>)}<b>合計 {formatAmount(r.otherPrice || 0)}</b></div>}
                               </div>
 
                               {(disposals.length > 0 || scraps.length > 0) && (
@@ -12795,7 +12802,7 @@ export default function AdminPage() {
                             ['駐車場代', (Number(r.parkingPrice || 0)).toLocaleString('ja-JP') + ' 円']
                           ].map(([label, value]) => <div key={label} className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-slate-500 mb-1">{label}</div><div className="font-bold text-slate-900 break-words">{value}</div></div>)}
                           {r.location?.includes('旧河北郡市クリーンセンター') && <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-slate-500 mb-1">宇野気石油 合計</div><div className="font-bold">{(Number(r.unokeFuel || 0) + Number(r.unokeRegular || 0)).toLocaleString('ja-JP')} L</div></div>}
-                          {r.otherItem && <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-slate-500 mb-1 break-words">雑費：{r.otherItem}</div><div className="font-bold">{formatAmount(r.otherPrice || 0)}</div></div>}
+                          {readMiscExpenses(r).length > 0 && <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-slate-500 mb-1">雑費</div>{readMiscExpenses(r).map((row,i)=><div key={i}>{miscText(row)}</div>)}<div className="font-bold">合計 {formatAmount(r.otherPrice || 0)}</div></div>}
                         </div>
                       </section>
 
@@ -15125,13 +15132,14 @@ export default function AdminPage() {
                     <label className="text-xs font-bold text-slate-600 block mb-1.5">駐車場代 (円)</label>
                     <input type="number" value={editingReport.parkingPrice ?? ''} onChange={e=>setEditingReport({...editingReport, parkingPrice: e.target.value})} className="w-full p-3.5 border border-slate-300 rounded-2xl text-sm bg-white font-bold text-right shadow-2xs" />
                   </div>
-                  <div>
-                    <label className="text-xs font-bold text-slate-600 block mb-1.5">その他雑費 品名・内容</label>
-                    <input type="text" value={editingReport.otherItem ?? ''} onChange={e=>setEditingReport({...editingReport, otherItem: e.target.value})} className="w-full p-3.5 border border-slate-300 rounded-2xl text-sm bg-white font-bold shadow-2xs" placeholder="例: コーナン" />
-                  </div>
-                  <div>
-                    <label className="text-xs font-bold text-slate-600 block mb-1.5">その他雑費 金額 (円)</label>
-                    <input type="number" value={editingReport.otherPrice ?? ''} onChange={e=>setEditingReport({...editingReport, otherPrice: e.target.value})} className="w-full p-3.5 border border-slate-300 rounded-2xl text-sm bg-white font-bold text-right shadow-2xs" />
+                  <div className="col-span-full rounded-xl border bg-white p-3 space-y-2">
+                    <div className="flex justify-between items-center gap-2"><span className="text-sm font-bold">その他 雑費・消耗品等</span><button type="button" className="px-3 py-2 rounded-lg bg-blue-600 text-white text-sm" onClick={()=>setEditingReport((prev:any)=>({...prev,otherExpenses:[...(Array.isArray(prev.otherExpenses)?prev.otherExpenses:readMiscExpenses(prev)),emptyMiscExpense()]}))}>＋ 追加</button></div>
+                    {(Array.isArray(editingReport.otherExpenses)?editingReport.otherExpenses:(readMiscExpenses(editingReport).length?readMiscExpenses(editingReport):[emptyMiscExpense()])).map((row:any,i:number)=><div key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2 items-end">
+                      <label className="text-xs">品名・内容<input className="w-full min-w-0 border rounded-lg p-2 text-sm" value={row.item} onChange={e=>{const item=e.target.value;setEditingReport((prev:any)=>{const rows=Array.isArray(prev.otherExpenses)?prev.otherExpenses:readMiscExpenses(prev);return {...prev,otherExpenses:(rows.length?rows:[emptyMiscExpense()]).map((r:any,j:number)=>j===i?{...r,item}:r)};});}} /></label>
+                      <label className="text-xs">金額（円）<input type="number" step="1" className="w-full min-w-0 border rounded-lg p-2 text-sm" value={row.price} onChange={e=>{const price=e.target.value;setEditingReport((prev:any)=>{const rows=Array.isArray(prev.otherExpenses)?prev.otherExpenses:readMiscExpenses(prev);return {...prev,otherExpenses:(rows.length?rows:[emptyMiscExpense()]).map((r:any,j:number)=>j===i?{...r,price}:r)};});}} /></label>
+                      <button type="button" className="border rounded-lg px-3 py-2" onClick={()=>setEditingReport((prev:any)=>({...prev,otherExpenses:(Array.isArray(prev.otherExpenses)?prev.otherExpenses:readMiscExpenses(prev)).filter((_:any,j:number)=>j!==i)}))}>×</button>
+                    </div>)}
+                    <div className="text-right text-xs">入力済み金額の合計：{formatAmount(miscTotal(readMiscExpenses(editingReport)))}</div>
                   </div>
                 </div>
               </div>
@@ -15245,12 +15253,7 @@ export default function AdminPage() {
           .filter((x: any) => x.etc !== 0 || x.parking !== 0);
 
         const otherDailyDetails = (modalData.reportsWithIndex || [])
-          .map((r: any) => ({
-            date: r.date || '',
-            label: r.otherItem || 'その他',
-            amount: Number(r.otherPrice || 0)
-          }))
-          .filter((x: any) => x.amount !== 0);
+          .flatMap((r: any) => readMiscExpenses(r).map(row => ({date: r.date || '', label: miscLabel(row) + (row.price === '' ? '（金額未入力）' : ''), amount: miscAmount(row)})));
 
         const renderExpenseDetails = (key: string) => {
           if (key === 'labor') {
@@ -17381,13 +17384,7 @@ export default function AdminPage() {
             <div hidden={detailAnalysisView !== 'all' && detailAnalysisView !== 'other'} className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
               {(() => {
                 const dailyOtherRows = (modalData.reportsWithIndex || [])
-                  .map((r: any, index: number) => ({
-                    key: `${r.id || r._id || index}_${r.date || ''}`,
-                    date: String(r.date || ''),
-                    label: String(r.otherItem || 'その他雑費'),
-                    amount: Number(r.otherPrice || 0)
-                  }))
-                  .filter((r: any) => r.amount !== 0)
+                  .flatMap((r: any, index: number) => readMiscExpenses(r).map((row,j)=>({key:`${r.id || r._id || index}_${r.date || ''}_${j}`,date:String(r.date || ''),label:miscLabel(row)+(row.price === '' ? '（金額未入力）' : ''),amount:miscAmount(row)})))
                   .sort((a: any, b: any) => a.date.localeCompare(b.date));
                 const dailyOtherTotal = dailyOtherRows.reduce((sum: number, row: any) => sum + row.amount, 0);
                 return (
