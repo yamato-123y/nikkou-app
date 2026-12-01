@@ -247,6 +247,8 @@ export default function AdminPage() {
 
   const [reports, setReports] = useState<any[]>([]);
   const [settings, setSettings] = useState<any>({});
+  const [workerHireDates, setWorkerHireDates] = useState<Record<string, string>>({});
+  const [workerHireDatesError, setWorkerHireDatesError] = useState(false);
 
   // リース業者は「一般用」と「石川県用」を分離して管理する。
   // 既存データでは石川県用業者も leaseVendors に入っていたため、
@@ -763,6 +765,24 @@ export default function AdminPage() {
         throw lastError || new Error('管理画面データを取得できませんでした。');
       }
 
+      // 台帳から入社日だけを取得。取得失敗時は既存の勤怠データを変更しない。
+      if (authRole === 'admin') {
+        try {
+          const response = await fetch('/api/worker-ledger/hire-dates', {
+            cache: 'no-store',
+            headers: { 'x-admin-password': sessionStorage.getItem('yamato-admin-token') || '' }
+          });
+          if (!response.ok) throw new Error('入社日取得失敗');
+          const data = await response.json();
+          if (!Array.isArray(data)) throw new Error('入社日応答不正');
+          setWorkerHireDates(Object.fromEntries(data.filter((row: any) =>
+            typeof row.worker_name === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(String(row.hire_date || ''))
+          ).map((row: any) => [row.worker_name, row.hire_date])));
+          setWorkerHireDatesError(false);
+        } catch {
+          setWorkerHireDatesError(true);
+        }
+      }
       setReports(loadedReports);
 
       const sData = loadedSettings;
@@ -1871,12 +1891,14 @@ export default function AdminPage() {
           const isJapaneseHoliday = getDayInfo(date).isHoliday;
           const dayCalendarType = getWorkerCalendarTypeOnDate(workerMaster, date);
           const retiredDay = isWorkerRetiredOnDate(workerMaster, date);
+          const hireDate = workerHireDates[name];
+          const beforeHire = typeof hireDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(hireDate) && date < hireDate;
           // 日曜日・日本の祝日は、年度の会社カレンダーが未登録でも休日として表示する。
           // 会社独自の休日（土曜など）は登録済み会社カレンダーを優先する。
           // 休みの個別移動は、この判定のあと従来どおり適用する。
           const baseHoliday = holidays.has(date) || isJapaneseSunday || isJapaneseHoliday;
-          const isHoliday = !retiredDay && isEffectiveWorkerHoliday(workerMaster, date, baseHoliday);
-          const isScheduled = !retiredDay && (isCalendarLinked ? !isHoliday : false);
+          const isHoliday = !beforeHire && !retiredDay && isEffectiveWorkerHoliday(workerMaster, date, baseHoliday);
+          const isScheduled = !beforeHire && !retiredDay && (isCalendarLinked ? !isHoliday : false);
           const holidayMoves = holidayMovesForWorker;
           const holidayMove = holidayMoves.find((x: any) => x.to === date) || null;
           const holidayMovedFrom = holidayMoves.find((x: any) => x.from === date) || null;
@@ -1915,6 +1937,9 @@ export default function AdminPage() {
           return {
             date,
             displayActualDate,
+            beforeHire,
+            // 実際の日報・手動記録は入社日との矛盾があっても消さず、確認できるよう残す。
+            beforeHireBlank: beforeHire && !actual && !manualStatus && !paidLeaveStatus,
             fraction,
             attendanceFraction,
             manualStatus,
@@ -2316,6 +2341,10 @@ export default function AdminPage() {
   };
 
   const exportMonthlyAttendanceExcel = () => {
+    if (workerHireDatesError) {
+      alert('入社日を取得できていません。最新の状態に更新してからExcel出力してください。');
+      return;
+    }
     const { start, end, dates } = attendancePeriodInfo;
     const fmt = (d: Date) =>
       `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
@@ -2358,6 +2387,7 @@ export default function AdminPage() {
       rows.push([
         row.name,
         ...row.details.map((d: any) => {
+          if (d.beforeHireBlank) return '-';
           if (d.fraction > 0) {
             const siteText = d.sites.map((site: string) => getLocationShortName(site)).join('・');
             const marks = [
@@ -9861,6 +9891,7 @@ export default function AdminPage() {
 
           {showMonthlyAttendance && (
             <div className="space-y-4 p-4 md:p-7">
+              {workerHireDatesError && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">作業員台帳の入社日を取得できませんでした。「最新の状態にする」で再取得してください。入社前の判定を確認してから勤怠を確定してください。</div>}
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <div className="flex items-center gap-3 flex-wrap">
                   <input
@@ -10295,6 +10326,9 @@ export default function AdminPage() {
                             </td>
 
                             {row.details.map((d: any) => {
+                              if (d.beforeHireBlank) {
+                                return <td key={`${row.name}-${d.date}`} title={`${d.date} / 入社前`} className="w-[30px] min-w-[30px] max-w-[44px] h-[42px] border border-slate-300 bg-slate-50 text-slate-400 text-center text-xs">-</td>;
+                              }
                               const hasReportWork = d.fraction > 0;
                               const isManagement = d.manualStatus === '管理' && !hasReportWork;
                               const isSansei = d.manualStatus === 'サンセイ' && !hasReportWork;
@@ -10800,6 +10834,7 @@ export default function AdminPage() {
                       ))}
                     </div>
                     <p className="mt-2 text-xs font-bold text-rose-700">「欠勤?」は確認用です。欠勤が確定したわけではありません。</p>
+                    <p className="mt-1 text-xs text-slate-600">「-」は作業員台帳の入社日より前の日（勤務記録なし）です。所定日数・欠勤候補には含めません。</p>
                   </section>
                   <section className="border-t border-slate-200 pt-4">
                     <h3 className="mb-2 font-black text-slate-900">② アイコン・マークの意味</h3>
