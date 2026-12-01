@@ -1,7 +1,7 @@
 // Generate an editable native Excel workbook using the approved OOXML layout.
 // @ts-ignore Existing bundled JSZip, also used by worker roster export.
 import JSZip from './workers/roster-zip';
-import {parts, summaryStyles, summaryHeights} from './site-export-template';
+import {parts, summaryStyles, summaryHeights, unitStyles} from './site-export-template';
 type Cell = string | number | null | undefined;
 type Row = Cell[];
 type Input = {name:string; summary:Row[]; daily:Row[]; dailyTotal:Row; people:Row[]; workerCount:number; disposal:Row[]; scrap:Row[]; extra:Row[];};
@@ -9,7 +9,22 @@ const esc = (v:unknown) => String(v ?? '').replace(/[\u0000-\u0008\u000B\u000C\u
 const num = (v:Cell) => Number(v || 0);
 const fmt = (v:Cell) => num(v).toLocaleString('ja-JP',{maximumFractionDigits:10});
 const col = (i:number) => String.fromCharCode(65+i);
-const row = (r:number, values:Row, styles:number[], height:number) => `<row r="${r}" ht="${height}" customHeight="1">${styles.map((s,i)=>{const v=values[i];const ref=col(i)+r;const start=`<c r="${ref}" s="${s}"`;return v==null||v===''?`${start}/>`:typeof v==='number'&&Number.isFinite(v)?`${start}><v>${v}</v></c>`:`${start} t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`;}).join('')}</row>`;
+type Unit = 'money' | 'day' | 'hour';
+const styled = (base:number,v:Cell,unit?:Unit) => typeof v==='number' && unit ? (unitStyles[`${base}:${unit}${Number.isInteger(v)?'Int':'Dec'}`] ?? base) : base;
+// Monetary values embedded in multiline daily report cells use rich text for negative amounts only.
+const inline = (v:Cell, monetaryText=false) => {
+  const text=String(v??'');
+  const pattern=/((?:レギュラー|ETC|駐車場|雑費)\(円\)：)(-\d[\d,]*(?:\.\d+)?円)/g;
+  if(!monetaryText) return `<is><t xml:space="preserve">${esc(text)}</t></is>`;
+  let last=0, runs='';
+  for(const m of text.matchAll(pattern)){
+    const begin=m.index!+m[1].length;
+    runs+=`<r><t xml:space="preserve">${esc(text.slice(last,begin))}</t></r><r><rPr><rFont val="Meiryo UI"/><color rgb="FFFF0000"/><sz val="9"/></rPr><t xml:space="preserve">${esc(m[2])}</t></r>`;
+    last=begin+m[2].length;
+  }
+  return runs?`<is>${runs}<r><t xml:space="preserve">${esc(text.slice(last))}</t></r></is>`:`<is><t xml:space="preserve">${esc(text)}</t></is>`;
+};
+const row = (r:number, values:Row, styles:number[], height:number, units:Partial<Record<number,Unit>>={}, monetaryText:number[]=[]) => `<row r="${r}" ht="${height}" customHeight="1">${styles.map((s,i)=>{const v=values[i];const ref=col(i)+r;const start=`<c r="${ref}" s="${styled(s,v,units[i])}"`;return v==null||v===''?`${start}/>`:typeof v==='number'&&Number.isFinite(v)?`${start}><v>${v}</v></c>`:`${start} t="inlineStr">${inline(v,monetaryText.includes(i))}</c>`;}).join('')}</row>`;
 const lines = (v:Cell,w:number) => String(v??'').split(/\r?\n/).reduce((s,x)=>s+Math.max(1,Math.ceil(Array.from(x).reduce((n,c)=>n+(/[^\x00-\x7F]/.test(c)?2:1),0)/Math.max(1,w-2))),0);
 const height = (values:Row,widths:number[], min=24) => Math.min(409,Math.max(min, ...values.map((v,i)=>lines(v,widths[i]||15)*13+8)));
 const merge = (refs:string[]) => refs.length?`<mergeCells count="${refs.length}">${refs.map(x=>`<mergeCell ref="${x}"/>`).join('')}</mergeCells>`:'';
@@ -40,16 +55,16 @@ export async function buildSiteWorkbook(input:Input):Promise<Uint8Array> {
   const slices=[...expense.map(x=>[x[0],x[1]] as Row),['残額（スクラップ除く）',remaining]];
   [...slices,['請負金額',contract]].forEach((x,i)=>{put(21+i,4,x[0]);put(21+i,5,x[1]);put(21+i,6,contract>0?num(x[1])/contract:'');});
   if(!chartOK){put(19,1,'円グラフ表示対象外');put(20,1,contract<=0?'請負金額が未登録または0円です。':remaining<0?'経費が請負金額を超えています。':'負の経費または集計差があるため円グラフを表示できません。');put(22,1,'実際の金額・残額は右の表で確認してください。');}
-  const summaryRows=summary.map((v,i)=>row(i+1,v,summaryStyles[i+1]||[0,0,0,0,0,0],i===3?Math.max(summaryHeights[4]||20,height(v,[24,29,3,24,16,11],20)):summaryHeights[i+1]||20));
+  const summaryRows=summary.map((v,i)=>row(i+1,v,summaryStyles[i+1]||[0,0,0,0,0,0],i===3?Math.max(summaryHeights[4]||20,height(v,[24,29,3,24,16,11],20)):summaryHeights[i+1]||20,{...(i+1>=4&&i+1<=14||i+1>=21?{4:"money" as const}:{}),...([12,14,15,16,17].includes(i+1)?{1:"money" as const}:{})}));
   const sm=['A1:F1','A3:B3','A11:B11','D19:F19'];if(!chartOK)sm.push('A19:B19','A20:B21','A22:B23');
   const sheets=[sheet(1,summaryRows,'F',sm,undefined,!chartOK)];
   // Each daily report is a single row; group related fields without dropping values.
-  const combine=(x:Row):Row=>[...x.slice(0,5),[x[5],x[6]?'自社重機：'+x[6]:''].filter(Boolean).join('\n'),x[7],`軽油(L)：${fmt(x[8])}\nレギュラー(円)：${fmt(x[9])}\n宇野気 軽油(L)：${fmt(x[10])}\n宇野気 レギュラー(L)：${fmt(x[11])}`,`ETC(円)：${fmt(x[12])}\n駐車場(円)：${fmt(x[13])}\n${x[14]?'雑費名：'+x[14]+'\n':''}雑費(円)：${fmt(x[15])}`,x[16],x[17]];
+  const combine=(x:Row):Row=>[...x.slice(0,5),[x[5],x[6]?'自社重機：'+x[6]:''].filter(Boolean).join('\n'),x[7],`軽油(L)：${fmt(x[8])}\nレギュラー(円)：${fmt(x[9])}円\n宇野気 軽油(L)：${fmt(x[10])}\n宇野気 レギュラー(L)：${fmt(x[11])}`,`ETC(円)：${fmt(x[12])}円\n駐車場(円)：${fmt(x[13])}円\n${x[14]?'雑費名：'+x[14]+'\n':''}雑費(円)：${fmt(x[15])}円`,x[16],x[17]];
   const dh=['日付','職長','作業者','職種・人数','外注','リース・自社重機','車両','燃料','その他経費','作業内容','日報原価概算（円）'];
   const dw=[13,8,21,18,16,55,12,23,19,25,16];
   const dr=[row(1,['日報一覧'],titleStyles(11),31),row(2,dh,headerStyles(11),25)];
-  input.daily.forEach(x=>{const v=combine(x);dr.push(row(dr.length+1,v,[78,78,78,78,78,78,78,78,78,78,80],height(v,dw,51)));});
-  const dt=combine(input.dailyTotal);dr.push(row(dr.length+1,dt,totalStyles(11),height(dt,dw,51)));
+  input.daily.forEach(x=>{const v=combine(x);dr.push(row(dr.length+1,v,[78,78,78,78,78,78,78,78,78,78,80],height(v,dw,51),{10:"money"},[7,8]));});
+  const dt=combine(input.dailyTotal);dr.push(row(dr.length+1,dt,totalStyles(11),height(dt,dw,51),{10:"money"},[7,8]));
   sheets.push(sheet(2,dr,'K',['A1:K1'],`A2:K${Math.max(2,dr.length-1)}`));
   const pr=[row(1,['人員・外注集計'],titleStyles(4),34),row(2,[],[],10)];const pm=['A1:D1'];
   input.people.forEach((v,i)=>{let st=[78,78,78,80],h=height(v,[15,12,16,19],24);const r=pr.length+1;
@@ -59,11 +74,11 @@ export async function buildSiteWorkbook(input:Input):Promise<Uint8Array> {
     else if(i===input.workerCount+3){st=[];h=10;}
     else if(i===input.people.length-1){st=totalStyles(4);h=27;}
     else if(i< input.workerCount+2){st=[93,94,94,94];}
-    pr.push(row(r,v,st,h));});
+    pr.push(row(r,v,st,h,i>=2&&i<=input.workerCount+2?{1:"day",3:"hour"}:i>=input.workerCount+6?{3:"money"}:{}));});
   sheets.push(sheet(3,pr,'D',pm));
   const table=(index:number,name:string,headers:Row,source:Row[],widths:number[],body:number[],isSubtotal:(v:Row)=>boolean=()=>false)=>{
     const n=headers.length,last=col(n-1);const rs=[row(1,[name],titleStyles(n),34),row(2,[],[],10),row(3,headers,headerStyles(n),25)];
-    source.forEach((v,i)=>{const isTotal=i===source.length-1||isSubtotal(v);rs.push(row(rs.length+1,v,isTotal?totalStyles(n):body,height(v,widths,27)));});
+    source.forEach((v,i)=>{const isTotal=i===source.length-1||isSubtotal(v);rs.push(row(rs.length+1,v,isTotal?totalStyles(n):body,height(v,widths,27),{[n-1]:"money"}));});
     return sheet(index,rs,last,[`A1:${last}1`],`A3:${last}${Math.max(3,rs.length-1)}`);
   };
   // Source retains month for grouping; only redundant display column is omitted.
@@ -77,7 +92,7 @@ export async function buildSiteWorkbook(input:Input):Promise<Uint8Array> {
     if(path==='[Content_Types].xml'&&!chartOK)value=value.replace(/<Override\b[^>]*PartName="\/xl\/(?:drawings|charts)\/[^>]*\/>/g,'');
     if(path==='xl/charts/chart1.xml'){
       const points=(i:number)=>slices.map((x,j)=>`<c:pt idx="${j}"><c:v>${esc(x[i])}</c:v></c:pt>`).join('');
-      value=value.replace(/<c:strCache>.*?<\/c:strCache>/s,`<c:strCache><c:ptCount val="11"/>${points(0)}</c:strCache>`).replace(/<c:numCache>.*?<\/c:numCache>/s,`<c:numCache><c:formatCode>#,##0</c:formatCode><c:ptCount val="11"/>${points(1)}</c:numCache>`);
+      value=value.replace(/<c:strCache>.*?<\/c:strCache>/s,`<c:strCache><c:ptCount val="11"/>${points(0)}</c:strCache>`).replace(/<c:numCache>.*?<\/c:numCache>/s,`<c:numCache><c:formatCode>#,##0&quot;円&quot;;[Red]-#,##0&quot;円&quot;;0&quot;円&quot;</c:formatCode><c:ptCount val="11"/>${points(1)}</c:numCache>`);
     }
     zip.file(path,value);
   }

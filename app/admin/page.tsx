@@ -6383,6 +6383,8 @@ export default function AdminPage() {
       aggregatedDisposalBreakdown: disposalMonthlyBreakdown.bySite,
       fuelCost, 
       regularCost,
+      // Actual combined fuel cost included in the existing profit calculation.
+      confirmedFuelCombinedCost: isIshikawaFuelSplit ? ishikawaFuelCombinedCost : fuelCost + regularCost,
       osakaFuelCost,
       osakaRegularCost,
       unokeFuelCost,
@@ -6467,7 +6469,7 @@ export default function AdminPage() {
       ['自社重機', Number(costs.ownMachineCost || 0), Number(costs.total || 0) ? Number(costs.ownMachineCost || 0) / Number(costs.total || 0) : 0, ''],
       ['車両', Number(costs.vehicleCost || 0), Number(costs.total || 0) ? Number(costs.vehicleCost || 0) / Number(costs.total || 0) : 0, ''],
       ['処分費', Number(costs.disposalCost || 0), Number(costs.total || 0) ? Number(costs.disposalCost || 0) / Number(costs.total || 0) : 0, ''],
-      ['燃料・レギュラー', Number(costs.fuelCost || 0) + Number(costs.regularCost || 0), Number(costs.total || 0) ? (Number(costs.fuelCost || 0) + Number(costs.regularCost || 0)) / Number(costs.total || 0) : 0, ''],
+      ['燃料・レギュラー', Number(costs.confirmedFuelCombinedCost || 0), Number(costs.total || 0) ? Number(costs.confirmedFuelCombinedCost || 0) / Number(costs.total || 0) : 0, ''],
       ['ETC', Number(costs.etcCost || 0), Number(costs.total || 0) ? Number(costs.etcCost || 0) / Number(costs.total || 0) : 0, ''],
       ['駐車場', Number(costs.parkingCost || 0), Number(costs.total || 0) ? Number(costs.parkingCost || 0) / Number(costs.total || 0) : 0, ''],
       ['その他', Number(costs.otherCost || 0) + Number(costs.customExtraExpenseTotal || 0), Number(costs.total || 0) ? (Number(costs.otherCost || 0) + Number(costs.customExtraExpenseTotal || 0)) / Number(costs.total || 0) : 0, ''],
