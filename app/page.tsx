@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect } from 'react';
+import { cleanMiscExpenses, emptyMiscExpense, miscFields, miscText, miscTotal, readMiscExpenses } from './lib/misc-expenses';
 import PushOptIn from './components/push-opt-in';
 
 // リース品の互換識別：
@@ -137,8 +138,9 @@ export default function Home() {
   const [unokeFuel, setUnokeFuel] = useState('');
   const [unokeRegular, setUnokeRegular] = useState('');
 
-  const [otherItem, setOtherItem] = useState('');
-  const [otherPrice, setOtherPrice] = useState('');
+  const [otherExpenses, setOtherExpenses] = useState([emptyMiscExpense()]);
+  const enteredMisc = cleanMiscExpenses(otherExpenses);
+  const incompleteMisc = enteredMisc.some(r => !r.item || r.price === '');
 
   const [disposals, setDisposals] = useState<{location: string, item: string, quantity: string, unit: string, yardSourceType?: string, yardSourceLocation?: string, yardSourceNote?: string}[]>([]);
   const [scraps, setScraps] = useState<{location: string, item: string, quantity: string, unit: string, yardSourceType?: string, yardSourceLocation?: string, yardSourceNote?: string}[]>([]);
@@ -1140,7 +1142,7 @@ export default function Home() {
           parkingPrice: parkingPrice || '0',
           unokeFuel: isIshikawaActive ? (unokeFuel || '0') : '0',
           unokeRegular: isIshikawaActive ? (unokeRegular || '0') : '0',
-          otherItem, otherPrice: otherPrice || '0',
+          ...miscFields(otherExpenses),
           disposals, scraps,
           yardGeneralRequests: isStorageYardSelected ? yardGeneralRequests : [],
           yardReport: isStorageYardSelected,
@@ -1194,7 +1196,7 @@ export default function Home() {
       setSelectedVehicles([]);
       setFuel(''); setRegularPrice(''); setEtcPrice(''); setParkingPrice(''); 
       setUnokeFuel(''); setUnokeRegular('');
-      setOtherItem(''); setOtherPrice('');
+      setOtherExpenses([emptyMiscExpense()]);
       setDisposals([]); setScraps([]); setYardGeneralRequests([]); setDescription(''); setOfficeMessage('');
 
       setShowConfirmModal(false);
@@ -1327,8 +1329,7 @@ export default function Home() {
     setParkingPrice('');
     setUnokeFuel('');
     setUnokeRegular('');
-    setOtherItem('');
-    setOtherPrice('');
+    setOtherExpenses([emptyMiscExpense()]);
     setDisposals([]);
     setScraps([]);
     setOfficeMessage('');
@@ -1497,8 +1498,8 @@ export default function Home() {
     setParkingPrice(String(d.parkingPrice || ''));
     setUnokeFuel(String(d.unokeFuel || ''));
     setUnokeRegular(String(d.unokeRegular || ''));
-    setOtherItem(String(d.otherItem || ''));
-    setOtherPrice(String(d.otherPrice || ''));
+    const restoredMisc = readMiscExpenses(d);
+    setOtherExpenses(restoredMisc.length ? restoredMisc : [emptyMiscExpense()]);
     setDisposals(Array.isArray(d.disposals) ? d.disposals : []);
     setScraps(Array.isArray(d.scraps) ? d.scraps : []);
     setYardGeneralRequests(Array.isArray(d.yardGeneralRequests) ? d.yardGeneralRequests : []);
@@ -1526,7 +1527,7 @@ export default function Home() {
       ishikawaLeaseHeavy.length > 0 || ishikawaLeaseAttach.length > 0 || ishikawaLeaseOther.length > 0 ||
       mokCustomMachines.length > 0 || otherLeases.length > 0 || selectedOwnMachines.length > 0 || selectedVehicles.length > 0 ||
       disposals.length > 0 || scraps.length > 0 || yardGeneralRequests.length > 0 ||
-      !!description.trim() || !!officeMessage.trim() || !!fuel || !!regularPrice || !!etcPrice || !!parkingPrice || !!otherItem || !!otherPrice;
+      !!description.trim() || !!officeMessage.trim() || !!fuel || !!regularPrice || !!etcPrice || !!parkingPrice || cleanMiscExpenses(otherExpenses).length > 0;
 
     const timer = window.setTimeout(() => {
       try {
@@ -1542,7 +1543,7 @@ export default function Home() {
             subcontractors, leaseHeavy, leaseAttach, leaseOther, otherLeaseVendor,
             ishikawaLeaseHeavy, ishikawaLeaseAttach, ishikawaLeaseOther, ishikawaCustomMachines, mokCustomMachines, otherLeases,
             selectedOwnMachines, selectedVehicles, fuel, regularPrice, etcPrice, parkingPrice, unokeFuel, unokeRegular,
-            otherItem, otherPrice, disposals, scraps, yardGeneralRequests, description, officeMessage
+            otherExpenses, disposals, scraps, yardGeneralRequests, description, officeMessage
           }
         }));
       } catch (e) {
@@ -1554,7 +1555,7 @@ export default function Home() {
     draftReady, effectiveReporter, date, location, manager, selectedWorkers, workerOvertimeHours, workerHalfDay, workerHolidayWorkHours, jobTypesCount,
     subcontractors, leaseHeavy, leaseAttach, leaseOther, otherLeaseVendor, ishikawaLeaseHeavy, ishikawaLeaseAttach, ishikawaLeaseOther,
     ishikawaCustomMachines, mokCustomMachines, otherLeases, selectedOwnMachines, selectedVehicles, fuel, regularPrice, etcPrice, parkingPrice,
-    unokeFuel, unokeRegular, otherItem, otherPrice, disposals, scraps, yardGeneralRequests, description, officeMessage
+    unokeFuel, unokeRegular, otherExpenses, disposals, scraps, yardGeneralRequests, description, officeMessage
   ]);
 
   const yardSourceLocationOptions = (settings.locations || [])
@@ -2203,6 +2204,8 @@ export default function Home() {
                 </div>
               )}
 
+              {enteredMisc.length > 0 && <div><span className="font-bold text-slate-500 block text-xs">その他 雑費・消耗品等</span>{enteredMisc.map((row,i)=><div key={i}>{miscText(row)}</div>)}<div>入力済み金額の合計：{miscTotal(enteredMisc).toLocaleString('ja-JP')}円</div>{incompleteMisc && <p className="mt-2 p-2 rounded bg-amber-50 text-amber-900">雑費・消耗品等に未入力の項目があります。このまま日報を送信しますか？</p>}</div>}
+
               {description && (
                 <div>
                   <span className="font-bold text-slate-500 block text-xs">作業内容</span>
@@ -2229,7 +2232,7 @@ export default function Home() {
                     : 'bg-slate-200 text-slate-900 hover:bg-slate-300'
                 }`}
               >
-                修正する
+                {incompleteMisc ? '入力に戻る' : '修正する'}
               </button>
               <button 
                 type="button" 
@@ -2241,7 +2244,7 @@ export default function Home() {
                     : 'bg-[#E56312] hover:bg-orange-700'
                 }`}
               >
-                {isSubmitting ? '送信中…' : 'この内容で送信'}
+                {isSubmitting ? '送信中…' : incompleteMisc ? 'そのまま送信する' : 'この内容で送信'}
               </button>
             </div>
           </div>
@@ -3678,16 +3681,17 @@ export default function Home() {
         </div>
 
         {/* その他 雑費・消耗品等 */}
-        <div className="bg-white p-6 rounded-3xl border shadow-sm space-y-4">
-           <div className="font-black text-lg text-slate-950 border-b pb-3">📦 その他 雑費・消耗品等</div>
-           <div>
-             <label className="text-base font-bold text-slate-950 block mb-2">【品名・内容】</label>
-             <input type="text" placeholder="例: コーナン" value={otherItem} onChange={e=>setOtherItem(e.target.value)} className="w-full max-w-full min-w-0 p-4 border-2 rounded-2xl font-bold text-lg bg-white text-slate-950 box-border block" />
-           </div>
-           <div>
-             <label className="text-base font-bold text-slate-950 block mb-2">【金額 (円)】</label>
-             <input type="number" placeholder="0" value={otherPrice} onChange={e=>setOtherPrice(e.target.value)} className="w-full max-w-full min-w-0 p-4 border-2 rounded-2xl font-bold text-xl bg-white text-slate-950 box-border block" />
-           </div>
+        <div className="bg-white p-4 sm:p-6 rounded-3xl border shadow-sm space-y-3">
+          <div className="flex items-center justify-between gap-2 border-b pb-3">
+            <div className="font-bold text-base text-slate-950">📦 その他 雑費・消耗品等</div>
+            <button type="button" onClick={() => setOtherExpenses(prev => [...prev, emptyMiscExpense()])} className="shrink-0 rounded-xl bg-blue-600 text-white px-4 py-2.5 font-bold">＋ 追加</button>
+          </div>
+          {otherExpenses.map((row, i) => <div key={i} className="border rounded-xl p-3 space-y-2">
+            <div className="flex justify-between items-center"><span className="text-xs text-slate-500">項目 {i + 1}</span><button type="button" aria-label={`項目 ${i+1} を削除`} onClick={() => setOtherExpenses(prev => prev.length === 1 ? [emptyMiscExpense()] : prev.filter((_, j) => j !== i))} className="px-3 py-2 text-slate-600 border rounded-lg">×</button></div>
+            <label className="block text-sm">品名・内容<input type="text" placeholder="例：養生テープ" value={row.item} onChange={e => {const item=e.target.value; setOtherExpenses(prev => prev.map((r,j)=>j===i?{...r,item}:r));}} className="w-full min-w-0 p-3 border rounded-xl text-base bg-white" /></label>
+            <label className="block text-sm">金額（円）<input type="number" step="1" placeholder="未入力可" value={row.price} onChange={e => {const price=e.target.value; setOtherExpenses(prev => prev.map((r,j)=>j===i?{...r,price}:r));}} className="w-full min-w-0 p-3 border rounded-xl text-base bg-white" /></label>
+          </div>)}
+          <div className="text-right text-sm">入力済み金額の合計：{miscTotal(enteredMisc).toLocaleString('ja-JP')}円</div>
         </div>
 
         {isStorageYardSelected && (
