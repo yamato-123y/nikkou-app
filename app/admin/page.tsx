@@ -693,6 +693,8 @@ export default function AdminPage() {
   const [viewerAttendanceMode, setViewerAttendanceMode] = useState<'day' | 'staff'>('day');
   const [viewerAttendanceDate, setViewerAttendanceDate] = useState(() => new Date().toLocaleDateString('sv-SE'));
   const [viewerAttendanceStaff, setViewerAttendanceStaff] = useState('');
+  const [viewerAttendancePickerOpen, setViewerAttendancePickerOpen] = useState(false);
+  const [viewerAttendancePickerMonth, setViewerAttendancePickerMonth] = useState(() => getCurrentYearMonth());
   // 社長モード詳細分析：経費内訳の開閉
   const [viewerExpenseDetailKey, setViewerExpenseDetailKey] = useState<string | null>(null);
 
@@ -9409,32 +9411,33 @@ export default function AdminPage() {
 
       {/* 出勤確認表：社長モードのみ表示 */}
       {authRole === 'viewer' && (
-      <div className={`${viewerSection !== 'attendance' ? 'hidden' : ''} min-w-0 rounded-2xl md:rounded-3xl bg-white shadow-sm border border-slate-200 overflow-hidden`}>
+      <div className={`${viewerSection !== 'attendance' ? 'hidden' : ''} min-w-0 rounded-xl bg-white border border-slate-200`}>
         <div id="viewer-mobile-attendance" className="scroll-mt-4">
-          <div className="bg-slate-50 px-4 py-4 md:px-8 md:py-5 border-b border-slate-200">
-            <h2 className="text-[20px] md:text-2xl font-bold text-slate-900">📅 出勤確認表</h2>
-            <p className="text-[13px] leading-relaxed text-slate-600 mt-1">日付または作業員を選んで確認できます</p>
+          <div className="px-3 py-3 md:px-8 md:py-5 border-b border-slate-200">
+            <h2 className="text-lg md:text-2xl font-bold text-slate-900">出勤確認表</h2>
           </div>
-          {/* 社長モードの戻るボタンは上部ナビにあるため、ここでは重複表示しない。 */}
-          <div className="px-4 pt-4 md:px-8 min-w-0">
+          <div className="hidden md:block px-4 pt-4 md:px-8 min-w-0">
             <label className="block min-w-0 w-full space-y-1.5">
-              <span className="block text-[13px] font-bold text-slate-600">表示する月</span>
-              <input type="month" value={calendarYearMonth} onChange={e => { setCalendarYearMonth(e.target.value); setViewerAttendanceDate(`${e.target.value}-01`); }} className="block box-border w-full min-w-0 max-w-full h-[48px] rounded-xl border border-slate-300 bg-white px-3 text-[16px] font-bold text-slate-900" style={{ minWidth: 0, maxWidth: '100%', boxSizing: 'border-box' }} />
+              <span className="block text-sm text-slate-600">表示する月</span>
+              <input type="month" value={calendarYearMonth} onChange={e => { if (e.target.value) { setCalendarYearMonth(e.target.value); setViewerAttendanceDate(`${e.target.value}-01`); } }} className="block w-full min-w-0 h-12 rounded-lg border border-slate-300 bg-white px-3 text-base" />
             </label>
           </div>
-          <div className="min-w-0 p-4 pt-3 md:p-8">
+          <div className="min-w-0 p-3 md:p-8">
             {allStaffNames.length === 0 ? (
-              <p className="text-base text-slate-500 text-center py-6">登録されているスタッフがいません</p>
+              <p className="text-sm text-slate-500 text-center py-6">登録されているスタッフがいません</p>
             ) : (
               <>
-              {/* 社長モード：スマホでは横長の31日表を使わず、日付別・作業員別に確認 */}
               <div className="md:hidden min-w-0 space-y-3">
-                <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1" role="group" aria-label="出勤確認表の表示切替">
-                  <button type="button" onClick={() => setViewerAttendanceMode('day')} aria-pressed={viewerAttendanceMode === 'day'} className={`min-h-[46px] min-w-0 rounded-lg px-1 text-[14px] sm:text-[16px] font-bold ${viewerAttendanceMode === 'day' ? 'bg-blue-700 text-white shadow-sm' : 'text-slate-700'}`}>📅 日付から探す</button>
-                  <button type="button" onClick={() => setViewerAttendanceMode('staff')} aria-pressed={viewerAttendanceMode === 'staff'} className={`min-h-[46px] min-w-0 rounded-lg px-1 text-[14px] sm:text-[16px] font-bold ${viewerAttendanceMode === 'staff' ? 'bg-blue-700 text-white shadow-sm' : 'text-slate-700'}`}>👤 作業員から探す</button>
+                <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1" role="group" aria-label="出勤確認表の表示切替">
+                  <button type="button" onClick={() => { setViewerAttendanceMode('day'); setViewerAttendancePickerOpen(false); }} aria-pressed={viewerAttendanceMode === 'day'} className={`min-h-[44px] rounded-md text-sm font-medium ${viewerAttendanceMode === 'day' ? 'bg-blue-700 text-white' : 'text-slate-700'}`}>日付別</button>
+                  <button type="button" onClick={() => { setViewerAttendanceMode('staff'); setViewerAttendancePickerOpen(false); }} aria-pressed={viewerAttendanceMode === 'staff'} className={`min-h-[44px] rounded-md text-sm font-medium ${viewerAttendanceMode === 'staff' ? 'bg-blue-700 text-white' : 'text-slate-700'}`}>作業員別</button>
                 </div>
                 {viewerAttendanceMode === 'day' ? (() => {
-                  const chosen = calendarDays.includes(viewerAttendanceDate) ? viewerAttendanceDate : calendarDays[0];
+                  const chosen = viewerAttendanceDate;
+                  const formatLocalDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+                  const moveDay = (date: string, step: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate()+step); return formatLocalDate(d); };
+                  const selectDay = (date: string) => { setViewerAttendanceDate(date); setCalendarYearMonth(date.slice(0,7)); setViewerAttendancePickerMonth(date.slice(0,7)); setViewerAttendancePickerOpen(false); };
+                  const today = formatLocalDate(new Date());
                   const staffRows = allStaffNames.map(staff => {
                     const entries = reports.filter(r => normalizeDateStr(r.date) === chosen && (r.manager === staff || (Array.isArray(r.workers) && r.workers.includes(staff))));
                     return { staff, entries, locations: Array.from(new Set(entries.map(r => String(r.location || '').trim()).filter(Boolean))) };
@@ -9442,30 +9445,46 @@ export default function AdminPage() {
                   const attended = staffRows.filter(row => row.entries.length > 0);
                   const notRecorded = staffRows.filter(row => row.entries.length === 0);
                   const weekday = ['日','月','火','水','木','金','土'][new Date(`${chosen}T12:00:00`).getDay()];
+                  const pickerDays = getDaysInMonth(viewerAttendancePickerMonth);
+                  const firstWeekday = new Date(`${viewerAttendancePickerMonth}-01T12:00:00`).getDay();
+                  const moveMonth = (step: number) => { const d = new Date(`${viewerAttendancePickerMonth}-01T12:00:00`); d.setMonth(d.getMonth()+step); setViewerAttendancePickerMonth(formatLocalDate(d).slice(0,7)); };
                   return (
                     <div className="space-y-3">
-                      <div className="min-w-0 max-w-full rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2 overflow-hidden">
-                        <label htmlFor="viewer-attendance-date" className="block text-[14px] font-bold text-slate-700">確認する日付</label>
-                        <input id="viewer-attendance-date" type="date" min={calendarDays[0]} max={calendarDays[calendarDays.length-1]} value={chosen} onChange={e => setViewerAttendanceDate(e.target.value)} className="block box-border w-full min-w-0 max-w-full h-[48px] rounded-lg border border-slate-300 bg-white px-2 text-[16px] font-bold text-slate-900" style={{ minWidth: 0, maxWidth: '100%', boxSizing: 'border-box' }}/>
-                        <p className="text-[13px] text-slate-600">{Number(chosen.slice(5,7))}月{Number(chosen.slice(8,10))}日（{weekday}）の確認結果</p>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2 min-w-0">
-                        <div className="min-w-0 rounded-xl bg-emerald-50 border border-emerald-200 p-3"><div className="text-[13px] text-emerald-800">日報に記載あり</div><div className="text-[25px] font-bold text-emerald-900">{attended.length}<span className="text-[14px] ml-1">人</span></div></div>
-                        <div className="min-w-0 rounded-xl bg-slate-50 border border-slate-200 p-3"><div className="text-[13px] text-slate-600">日報に記載なし</div><div className="text-[25px] font-bold text-slate-800">{notRecorded.length}<span className="text-[14px] ml-1">人</span></div></div>
-                      </div>
-                      <p className="text-[12px] leading-relaxed text-slate-500">※ 日報に名前があるかの確認です。「記載なし」は欠勤を意味しません。</p>
-                      <div className="space-y-2">
-                        <h3 className="text-[16px] font-bold text-slate-900">日報に記載のある作業員</h3>
-                        {attended.length === 0 && <div className="rounded-xl bg-white border border-slate-200 p-4 text-slate-600">この日に名前が記載された日報はありません。</div>}
-                        {attended.map(row => (
-                          <div key={row.staff} className="rounded-2xl bg-white border border-emerald-200 p-4 space-y-2">
-                            <div className="flex gap-3 items-center justify-between"><span className="min-w-0 break-words font-bold text-[17px] text-slate-900">👤 {row.staff}</span><span className="shrink-0 text-[12px] font-bold rounded-lg bg-emerald-100 text-emerald-800 px-2.5 py-1.5">日報あり</span></div>
-                            <div className="text-[13px] text-slate-500">現場</div>
-                            <div className="flex flex-wrap gap-1.5">{row.locations.map(loc => <span key={loc} className="max-w-full break-words rounded-lg bg-blue-50 px-2.5 py-1.5 text-[14px] text-blue-900 font-medium">🏢 {loc}</span>)}</div>
+                      <div className="rounded-lg border border-slate-200 p-2 space-y-2">
+                        <div className="grid grid-cols-[44px_minmax(0,1fr)_44px] gap-1 items-center">
+                          <button type="button" aria-label="前日" onClick={() => selectDay(moveDay(chosen,-1))} className="min-h-[44px] rounded-md border border-slate-300 text-lg text-slate-700">‹</button>
+                          <button type="button" aria-expanded={viewerAttendancePickerOpen} onClick={() => { setViewerAttendancePickerMonth(chosen.slice(0,7)); setViewerAttendancePickerOpen(!viewerAttendancePickerOpen); }} className="min-h-[44px] min-w-0 rounded-md border border-slate-300 px-1 text-sm font-medium text-slate-900">{chosen.slice(0,4)}年{Number(chosen.slice(5,7))}月{Number(chosen.slice(8,10))}日（{weekday}） ▾</button>
+                          <button type="button" aria-label="翌日" onClick={() => selectDay(moveDay(chosen,1))} className="min-h-[44px] rounded-md border border-slate-300 text-lg text-slate-700">›</button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button type="button" onClick={() => selectDay(moveDay(today,-1))} className="min-h-[44px] rounded-md bg-slate-100 text-sm text-slate-700">昨日</button>
+                          <button type="button" onClick={() => selectDay(today)} className="min-h-[44px] rounded-md bg-slate-100 text-sm text-slate-700">今日</button>
+                        </div>
+                        {viewerAttendancePickerOpen && <div className="border-t border-slate-200 pt-2 space-y-2">
+                          <div className="grid grid-cols-[44px_minmax(0,1fr)_44px] items-center text-center">
+                            <button type="button" aria-label="前月" onClick={() => moveMonth(-1)} className="min-h-[44px] text-lg text-blue-700">‹</button>
+                            <span className="text-sm font-medium">{viewerAttendancePickerMonth.slice(0,4)}年{Number(viewerAttendancePickerMonth.slice(5))}月</span>
+                            <button type="button" aria-label="翌月" onClick={() => moveMonth(1)} className="min-h-[44px] text-lg text-blue-700">›</button>
                           </div>
-                        ))}
+                          <div className="grid grid-cols-7 gap-0.5 text-center">
+                            {['日','月','火','水','木','金','土'].map(w => <span key={w} className="py-1 text-xs text-slate-500">{w}</span>)}
+                            {Array.from({length:firstWeekday},(_,i) => <span key={`blank-${i}`} />)}
+                            {pickerDays.map(date => <button type="button" key={date} aria-label={date} aria-pressed={date===chosen} onClick={() => selectDay(date)} className={`min-h-[44px] rounded-md text-sm ${date===chosen ? 'bg-blue-700 text-white' : date===today ? 'border border-blue-500 text-blue-700' : 'text-slate-800 bg-slate-50'}`}>{Number(date.slice(-2))}</button>)}
+                          </div>
+                          <p className="text-xs text-slate-500 text-center">日付を押すとすぐに切り替わります</p>
+                        </div>}
                       </div>
-                      {notRecorded.length > 0 && <details className="rounded-2xl border border-slate-200 bg-white p-3"><summary className="cursor-pointer py-1 font-bold text-slate-700 text-[16px]">日報に記載のない作業員（{notRecorded.length}人）</summary><div className="mt-3 flex flex-wrap gap-2">{notRecorded.map(row => <span key={row.staff} className="rounded-lg bg-slate-100 px-3 py-2 text-[14px] text-slate-700">{row.staff}</span>)}</div></details>}
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="rounded-lg border border-slate-200 px-3 py-2"><div className="text-xs text-slate-600">日報に記載あり</div><div className="text-2xl font-medium text-blue-800">{attended.length}<span className="ml-1 text-sm">人</span></div></div>
+                        <div className="rounded-lg border border-slate-200 px-3 py-2"><div className="text-xs text-slate-600">日報に記載なし</div><div className="text-2xl font-medium text-slate-800">{notRecorded.length}<span className="ml-1 text-sm">人</span></div></div>
+                      </div>
+                      <p className="text-xs text-slate-500">※ 記載なし＝欠勤ではありません。</p>
+                      <div className="rounded-lg border border-slate-200 overflow-hidden">
+                        <h3 className="bg-slate-50 px-3 py-2 text-sm font-medium">記載あり（{attended.length}人）</h3>
+                        {attended.length === 0 && <p className="p-3 text-sm text-slate-500">この日の日報に記載はありません。</p>}
+                        <div className="divide-y divide-slate-100">{attended.map(row => <div key={row.staff} className="grid grid-cols-[minmax(64px,1fr)_minmax(0,2fr)] gap-2 px-3 py-2 text-sm"><span className="break-words font-medium">{row.staff}</span><span className="min-w-0 break-words text-slate-600">{row.locations.join('、') || '—'}</span></div>)}</div>
+                      </div>
+                      {notRecorded.length > 0 && <details className="rounded-lg border border-slate-200"><summary className="cursor-pointer px-3 py-3 text-sm font-medium">記載なし（{notRecorded.length}人）</summary><div className="border-t border-slate-200 p-3 flex flex-wrap gap-2">{notRecorded.map(row => <span key={row.staff} className="rounded bg-slate-100 px-2 py-1 text-sm">{row.staff}</span>)}</div></details>}
                     </div>
                   );
                 })() : (() => {
@@ -9476,21 +9495,25 @@ export default function AdminPage() {
                     return { date, entries, locations };
                   });
                   const worked = days.filter(d => d.entries.length);
+                  const shiftMonth = (step: number) => { const d = new Date(`${calendarYearMonth}-01T12:00:00`); d.setMonth(d.getMonth()+step); setCalendarYearMonth(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`); };
                   return (
                     <div className="space-y-3">
-                      <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
-                        <label htmlFor="viewer-attendance-staff" className="block text-[14px] font-bold text-slate-700">確認する作業員</label>
-                        <select id="viewer-attendance-staff" value={staff} onChange={e => setViewerAttendanceStaff(e.target.value)} className="block box-border w-full min-w-0 max-w-full h-[48px] rounded-lg border border-slate-300 bg-white px-2 text-[16px] font-bold text-slate-900">{allStaffNames.map(name => <option key={name} value={name}>{name}</option>)}</select>
+                      <div className="rounded-lg border border-slate-200 p-2 space-y-2">
+                        <div className="grid grid-cols-[44px_minmax(0,1fr)_44px] gap-1 items-center text-center">
+                          <button type="button" aria-label="前月" onClick={() => shiftMonth(-1)} className="min-h-[44px] rounded-md border border-slate-300 text-lg">‹</button>
+                          <span className="text-base font-medium">{calendarYearMonth.slice(0,4)}年{Number(calendarYearMonth.slice(5))}月</span>
+                          <button type="button" aria-label="翌月" onClick={() => shiftMonth(1)} className="min-h-[44px] rounded-md border border-slate-300 text-lg">›</button>
+                        </div>
+                        <button type="button" onClick={() => setCalendarYearMonth(getCurrentYearMonth())} className="w-full min-h-[44px] rounded-md bg-slate-100 text-sm">今月</button>
+                        <label htmlFor="viewer-attendance-staff" className="block text-xs text-slate-600">作業員を選択</label>
+                        <select id="viewer-attendance-staff" value={staff} onChange={e => setViewerAttendanceStaff(e.target.value)} className="block w-full min-w-0 h-11 rounded-md border border-slate-300 bg-white px-2 text-base">{allStaffNames.map(name => <option key={name} value={name}>{name}</option>)}</select>
                       </div>
-                      <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3"><div className="text-[13px] text-emerald-900">この月の日報に名前がある日</div><div className="text-[26px] font-bold text-emerald-950">{worked.length}<span className="ml-1 text-[14px]">日</span></div></div>
-                      <p className="text-[12px] text-slate-500">※ 日報登録のある日を表示しています。勤怠の確定日数とは異なる場合があります。</p>
-                      <div className="space-y-2">
-                        {worked.length === 0 && <div className="rounded-xl border border-slate-200 bg-white p-4 text-slate-600">この月の日報には名前がありません。</div>}
-                        {worked.map(day => {
-                          const dateLabel = Number(day.date.slice(-2));
-                          const weekday = ['日','月','火','水','木','金','土'][new Date(`${day.date}T12:00:00`).getDay()];
-                          return <div key={day.date} className="rounded-xl border border-slate-200 bg-white px-4 py-3"><div className="flex justify-between gap-2 items-center"><span className="text-[16px] font-bold text-slate-900">{dateLabel}日（{weekday}）</span><span className="text-[12px] font-bold text-emerald-800">日報あり</span></div><div className="mt-2 space-y-1">{day.locations.map(loc => <div key={loc} className="break-words text-[14px] text-blue-900">🏢 {loc}</div>)}</div></div>;
-                        })}
+                      <div className="rounded-lg border border-slate-200 px-3 py-2 flex items-center justify-between"><span className="text-sm text-slate-600">日報に記載のある日数</span><span className="text-xl text-blue-800">{worked.length}日</span></div>
+                      <p className="text-xs text-slate-500">※ 確定勤怠の日数とは異なる場合があります。</p>
+                      <div className="rounded-lg border border-slate-200 overflow-hidden">
+                        <div className="grid grid-cols-[80px_minmax(0,1fr)] gap-2 bg-slate-50 px-3 py-2 text-xs text-slate-600"><span>日付</span><span>現場</span></div>
+                        {worked.length === 0 && <p className="p-3 text-sm text-slate-500">この月の日報に記載はありません。</p>}
+                        <div className="divide-y divide-slate-100">{worked.map(day => <div key={day.date} className="grid grid-cols-[80px_minmax(0,1fr)] gap-2 px-3 py-2 text-sm"><span>{Number(day.date.slice(-2))}日（{['日','月','火','水','木','金','土'][new Date(`${day.date}T12:00:00`).getDay()]}）</span><span className="break-words min-w-0 text-slate-600">{day.locations.join('、') || '—'}</span></div>)}</div>
                       </div>
                     </div>
                   );
