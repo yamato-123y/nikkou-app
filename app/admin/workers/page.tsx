@@ -209,6 +209,13 @@ const normalizeWorkerName = (value: any) =>
     .replace(/[・･]/g, '')
     .toLowerCase();
 
+const trimWorkerName = (value: unknown) => String(value ?? '').trim();
+// マスタ名が一意の場合だけ照合する。名前・保存済みデータは変更しない。
+const uniqueWorkerMatch = (stored: unknown, master: string, names: string[], key = trimWorkerName) => {
+  const k = key(master);
+  return !!k && key(stored) === k && names.filter(n => key(n) === k).length === 1;
+};
+
 const escapeHtml = (value: any) =>
   String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -478,29 +485,37 @@ export default function WorkerLedgerPage() {
     if (isAuthed) loadAll();
   }, [isAuthed]);
 
+  const workerNames = useMemo(() => workers.map((w: any) => String(typeof w === 'string' ? w : w?.name || '')).filter(Boolean), [workers]);
+  const sameWorker = (stored: unknown, master: string) => uniqueWorkerMatch(stored, master, workerNames);
+  const sameQualificationWorker = (stored: unknown, master: string) => uniqueWorkerMatch(stored, master, workerNames, normalizeWorkerName);
+  const profileFor = (name: string) => {
+    const matches = profiles.filter(x => sameWorker(x.worker_name, name));
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  const ambiguousWorkers = workerNames.filter(n => !sameWorker(n, n));
+
   useEffect(() => {
     if (!selectedWorker) return;
-    const found = profiles.find((x) => x.worker_name === selectedWorker);
+    const found = profileFor(selectedWorker);
     setProfileDraft(found ? { ...found } : emptyProfile(selectedWorker));
     setQualificationDraft(emptyQualification(selectedWorker));
     setHealthDraft(emptyHealth(selectedWorker));
     setDocTitle('');
-  }, [selectedWorker, profiles]);
+  }, [selectedWorker, profiles, workerNames]);
   useEffect(()=>{setEditor('');},[selectedWorker, tab, section, detailOpen]);
 
-  const workerNames = useMemo(() => workers.map((w: any) => String(typeof w === 'string' ? w : w?.name || '')).filter(Boolean), [workers]);
-  const selectedQualifications = qualifications.filter((x) => normalizeWorkerName(x.worker_name) === normalizeWorkerName(selectedWorker));
-  const selectedHealth = healthChecks.filter((x) => x.worker_name === selectedWorker);
-  const selectedDocuments = documents.filter((x) => x.worker_name === selectedWorker);
+  const selectedQualifications = qualifications.filter((x) => sameQualificationWorker(x.worker_name, selectedWorker));
+  const selectedHealth = healthChecks.filter((x) => sameWorker(x.worker_name, selectedWorker));
+  const selectedDocuments = documents.filter((x) => sameWorker(x.worker_name, selectedWorker));
   const selectedQualificationDocuments = selectedDocuments.filter((x) => x.document_type === 'qualification');
   const selectedHealthDocuments = selectedDocuments.filter((x) => x.document_type === 'health');
-  const selectedSavedProfile = profiles.find((x) => x.worker_name === selectedWorker) || null;
+  const selectedSavedProfile = profileFor(selectedWorker) || null;
 
-  const hasRegisteredProfile = (name: string) => profiles.some((x) => x.worker_name === name);
+  const hasRegisteredProfile = (name: string) => !!profileFor(name);
 
   const summaryFor = (name: string) => {
-    const q = qualifications.filter((x) => normalizeWorkerName(x.worker_name) === normalizeWorkerName(name));
-    const h = healthChecks.filter((x) => x.worker_name === name).sort((a, b) => String(b.exam_date || '').localeCompare(String(a.exam_date || '')))[0];
+    const q = qualifications.filter((x) => sameQualificationWorker(x.worker_name, name));
+    const h = healthChecks.filter((x) => sameWorker(x.worker_name, name)).sort((a, b) => String(b.exam_date || '').localeCompare(String(a.exam_date || '')))[0];
     const warning = q.some((x) => isExpired(x.expiry_date) || isWithinDays(x.expiry_date, 60));
     return { qCount: q.length, healthDate: h?.exam_date || '', warning };
   };
@@ -530,8 +545,8 @@ export default function WorkerLedgerPage() {
     return (Date.parse(date)-Date.parse(todayKey))/86400000 <= 60 ? '60日以内' : '有効';
   };
   const healthKinds = Array.from(new Set(['一般健康診断','石綿健診','じん肺健診', ...healthChecks.map(h=>healthMetaValue(h.notes,'健診種類') || '種類未設定') ]));
-  const latestHealth = (name: string, kind: string) => healthChecks.filter(h=>h.worker_name===name && (healthMetaValue(h.notes,'健診種類')||'種類未設定')===kind).sort((a,b)=>String(b.exam_date).localeCompare(String(a.exam_date)))[0];
-  const qFor = (name: string, qname: string) => qualifications.filter(q=>normalizeWorkerName(q.worker_name)===normalizeWorkerName(name) && q.qualification_name.trim()===qname);
+  const latestHealth = (name: string, kind: string) => healthChecks.filter(h=>sameWorker(h.worker_name, name) && (healthMetaValue(h.notes,'健診種類')||'種類未設定')===kind).sort((a,b)=>String(b.exam_date).localeCompare(String(a.exam_date)))[0];
+  const qFor = (name: string, qname: string) => qualifications.filter(q=>sameQualificationWorker(q.worker_name, name) && q.qualification_name.trim()===qname);
   const qStatus = (name: string, qname: string) => { const states=qFor(name,qname).map(q=>status(q.expiry_date)); return ['有効','60日以内','期限未設定','期限要確認','期限切れ'].find(x=>states.includes(x)) || '未登録'; };
   const openWorker = (name: string, next: typeof tab) => { setLedgerScope(retiredNames.includes(name)?'retired':'active'); setSelectedWorker(name); setTab(next); setDetailOpen(true); setSection('ledger'); };
   const busy = saving || uploading || excelImportLoading || rosterImportLoading || qualificationPackLoading || healthPackLoading;
@@ -550,9 +565,9 @@ export default function WorkerLedgerPage() {
   const dashboardItems = [
     {label:'在籍作業員', rows:activeNames.map(name=>({name,detail:'基本情報',target:'profile' as const}))},
     {label:'台帳未登録', rows:activeNames.filter(name=>!hasRegisteredProfile(name)).map(name=>({name,detail:'基本情報未登録',target:'profile' as const}))},
-    {label:'資格期限切れ', rows:qualifications.filter(q=>activeNames.some(n=>normalizeWorkerName(n)===normalizeWorkerName(q.worker_name))&&status(q.expiry_date)==='期限切れ').map(q=>({name:activeNames.find(n=>normalizeWorkerName(n)===normalizeWorkerName(q.worker_name))!,detail:q.qualification_name+' / '+q.expiry_date,target:'qualification' as const}))},
-    {label:'資格更新間近', rows:qualifications.filter(q=>activeNames.some(n=>normalizeWorkerName(n)===normalizeWorkerName(q.worker_name))&&status(q.expiry_date)==='60日以内').map(q=>({name:activeNames.find(n=>normalizeWorkerName(n)===normalizeWorkerName(q.worker_name))!,detail:q.qualification_name+' / '+q.expiry_date,target:'qualification' as const}))},
-    {label:'健診記録なし', rows:activeNames.filter(name=>!healthChecks.some(h=>h.worker_name===name)).map(name=>({name,detail:'受診記録未登録',target:'health' as const}))},
+    {label:'資格期限切れ', rows:qualifications.filter(q=>activeNames.some(n=>sameQualificationWorker(q.worker_name, n))&&status(q.expiry_date)==='期限切れ').map(q=>({name:activeNames.find(n=>sameQualificationWorker(q.worker_name, n))!,detail:q.qualification_name+' / '+q.expiry_date,target:'qualification' as const}))},
+    {label:'資格更新間近', rows:qualifications.filter(q=>activeNames.some(n=>sameQualificationWorker(q.worker_name, n))&&status(q.expiry_date)==='60日以内').map(q=>({name:activeNames.find(n=>sameQualificationWorker(q.worker_name, n))!,detail:q.qualification_name+' / '+q.expiry_date,target:'qualification' as const}))},
+    {label:'健診記録なし', rows:activeNames.filter(name=>!healthChecks.some(h=>sameWorker(h.worker_name, name))).map(name=>({name,detail:'受診記録未登録',target:'health' as const}))},
     {label:'健診期限確認', rows:activeNames.flatMap(name=>healthKinds.flatMap(kind=>{const h=latestHealth(name,kind);return h&&['期限切れ','60日以内'].includes(status(h.next_due_date))?[{name,detail:kind+' / '+h.next_due_date,target:'health' as const}]:[]}))},
   ];
   const matrixNames = qualificationNames.filter(n=>n.includes(qualificationSearch.trim()));
@@ -573,6 +588,11 @@ export default function WorkerLedgerPage() {
   };
 
   const saveProfile = async () => {
+    if (!sameWorker(selectedWorker, selectedWorker)) return alert('前後の空白を除くと同じ作業員名が複数あります。マスタの確認が必要です。');
+    const matchingProfiles = profiles.filter(x => sameWorker(x.worker_name, selectedWorker));
+    if (matchingProfiles.length > 1 || matchingProfiles.some(x => x.worker_name !== trimWorkerName(x.worker_name))) {
+      return alert('表記の異なる台帳データがあるため、重複防止のため保存を停止しました。管理者にご確認ください。');
+    }
     try {
       setSaving(true);
       const result = await api('/api/worker-ledger', { method: 'POST', body: JSON.stringify({ action: 'saveProfile', data: profileDraft }) });
@@ -600,6 +620,7 @@ export default function WorkerLedgerPage() {
     const workerName = String(selectedWorker || '');
     const qualificationName = String(qualificationDraft.qualification_name || '').trim();
     if (!workerName.trim()) return alert('作業員を選択してください。');
+    if (!sameQualificationWorker(workerName, workerName)) return alert('同じ表記の作業員名が複数あります。マスタの確認が必要です。');
     if (!qualificationName) return alert('資格名を入力してください。');
     if (saving) return;
 
@@ -648,14 +669,30 @@ export default function WorkerLedgerPage() {
   };
 
   const saveHealth = async () => {
+    if (saving) return;
     if (!healthDraft.exam_date) return alert('受診日を入力してください。');
+    if (!sameWorker(selectedWorker, selectedWorker) || !sameWorker(healthDraft.worker_name, selectedWorker)) {
+      return alert('作業員名を一意に確認できません。マスタの確認が必要です。');
+    }
     try {
       setSaving(true);
-      await api('/api/worker-ledger', { method: 'POST', body: JSON.stringify({ action: 'saveHealth', data: healthDraft }) });
+      const result = await api('/api/worker-ledger', { method: 'POST', body: JSON.stringify({ action: 'saveHealth', data: healthDraft }) });
+      const saved = Array.isArray(result?.rows) ? result.rows[0] as HealthCheck | undefined : undefined;
+      if (!saved?.id || !sameWorker(saved.worker_name, selectedWorker) || saved.exam_date !== healthDraft.exam_date) {
+        throw new Error('保存結果を確認できませんでした。重複防止のため再登録の前に「更新」で確認してください。入力内容は残しています。');
+      }
+      // 保存済みIDを保持するため、確認失敗後の再操作でも新規登録を繰り返さない。
+      setHealthDraft({ ...healthDraft, id: saved.id });
+      setHealthChecks(prev => [...prev.filter(x => x.id !== saved.id), saved]);
+      const latest = await api('/api/worker-ledger').catch(() => null);
+      if (!Array.isArray(latest?.healthChecks) || !latest.healthChecks.some((x: HealthCheck) => x.id === saved.id && sameWorker(x.worker_name, selectedWorker))) {
+        throw new Error('保存応答は確認できましたが、再取得で確認できませんでした。再登録せず「更新」で確認してください。');
+      }
+      setHealthChecks(latest.healthChecks);
       setHealthDraft(emptyHealth(selectedWorker));
-      await loadAll();
       setEditor('');
-    } catch (e: any) { alert(e?.message || '保存に失敗しました。'); }
+      alert('健康診断を保存しました。');
+    } catch (e: any) { alert(e?.message || '保存に失敗しました。再登録前に「更新」で確認してください。'); }
     finally { setSaving(false); }
   };
 
@@ -792,16 +829,17 @@ export default function WorkerLedgerPage() {
     if (!src) return '';
     const exact = workerNames.filter((name) => normalizeWorkerName(name) === src);
     if (exact.length === 1) return exact[0];
+    if (exact.length > 1) return '';
 
     // 作業員台帳へ正式氏名を登録済みの場合だけ、略称マスタとの安全な紐付けを許可する。
     // 例: マスタ「サントソ」／正式氏名「ハディ サントソ」／資格証Excel「ハディ サントソ」。
     const profileMatches = profiles.filter((profile) => {
       const masterName = String(profile?.worker_name || '');
-      if (!workerNames.includes(masterName)) return false;
+      if (!workerNames.some(name => sameWorker(masterName, name) && sameQualificationWorker(name, name))) return false;
       const full = normalizeWorkerName(profile?.full_name || '');
       return !!full && full === src;
     });
-    return profileMatches.length === 1 ? String(profileMatches[0].worker_name) : '';
+    return profileMatches.length === 1 ? (workerNames.find(name => sameWorker(profileMatches[0].worker_name, name)) || '') : '';
   };
 
   const previewQualificationPackFile = async (file: File) => {
@@ -815,7 +853,7 @@ export default function WorkerLedgerPage() {
         if (!workerName) return { ...entry, worker_name: '', status: 'unmatched' as const, reason: '現在の作業員マスタと一致しません。' };
         const title = String(entry.title || '').trim() || `資格証：${entry.sourceSheet} #${entry.imageIndex}`;
         const legacyTitle = `資格証Excel：${entry.sourceSheet} #${entry.imageIndex}`;
-        const workerDocs = qualificationDocs.filter((doc) => normalizeWorkerName(doc.worker_name) === normalizeWorkerName(workerName));
+        const workerDocs = qualificationDocs.filter((doc) => sameQualificationWorker(doc.worker_name, workerName));
         const exactDoc = workerDocs.find((doc) => String(doc.title || '') === title);
         if (exactDoc) return { ...entry, title, worker_name: workerName, status: 'duplicate' as const, existingDocumentId: exactDoc.id, reason: '同じ資格証名で登録済みです。' };
         const legacyDoc = workerDocs.find((doc) => String(doc.title || '') === legacyTitle);
@@ -904,7 +942,15 @@ export default function WorkerLedgerPage() {
     try {
       // 出力直前に最新の保存データを再取得。GETのみで保存済みデータを変更しない。
       const latest = await api('/api/worker-ledger');
-      await exportWorkerRoster(printSelectedWorkers, latest);
+      if (printSelectedWorkers.some(name => !sameQualificationWorker(name, name))) throw new Error('表記が重複する作業員がいるため、誤出力防止のため停止しました。');
+      // 名簿側の既存照合より先に、台帳と同じ本人判定で対象行を限定する。
+      const selectedProfiles = (Array.isArray(latest?.profiles) ? latest.profiles : []) as WorkerProfile[];
+      if (printSelectedWorkers.some(name => selectedProfiles.filter(x => sameWorker(x.worker_name, name)).length > 1)) throw new Error('同じ作業員の台帳が複数あるため、名簿出力を停止しました。');
+      await exportWorkerRoster(printSelectedWorkers, {
+        profiles: selectedProfiles.filter(x => printSelectedWorkers.some(name => sameWorker(x.worker_name, name))),
+        qualifications: (Array.isArray(latest?.qualifications) ? latest.qualifications : []).filter((x: Qualification) => printSelectedWorkers.some(name => sameQualificationWorker(x.worker_name, name))),
+        healthChecks: (Array.isArray(latest?.healthChecks) ? latest.healthChecks : []).filter((x: HealthCheck) => printSelectedWorkers.some(name => sameWorker(x.worker_name, name)))
+      });
     } catch (e: any) {
       alert(e?.message || '名簿のExcel書き出しに失敗しました。');
     }
@@ -912,7 +958,7 @@ export default function WorkerLedgerPage() {
 
   const printSelectedQualificationDocuments = async () => {
     if (printSelectedWorkers.length === 0) return alert('印刷する作業員を1人以上チェックしてください。');
-    const docs = documents.filter((doc) => doc.document_type === 'qualification' && printSelectedWorkers.includes(doc.worker_name));
+    const docs = documents.filter((doc) => doc.document_type === 'qualification' && printSelectedWorkers.some(name => sameWorker(doc.worker_name, name)));
     if (docs.length === 0) return alert('選択した作業員に資格証画像が登録されていません。');
 
     const printWindow = window.open('', '_blank');
@@ -924,7 +970,7 @@ export default function WorkerLedgerPage() {
         return { ...doc, signedUrl: data?.signedUrl || '' };
       }));
       const sections = printSelectedWorkers.map((worker) => {
-        const workerDocs = withUrls.filter((doc) => doc.worker_name === worker && doc.signedUrl);
+        const workerDocs = withUrls.filter((doc) => sameWorker(doc.worker_name, worker) && doc.signedUrl);
         if (workerDocs.length === 0) return '';
         return `<section class="worker"><h1>${escapeHtml(worker)}　資格証</h1><div class="cards">${workerDocs.map((doc) => `<figure><img src="${escapeHtml(doc.signedUrl)}" alt="${escapeHtml(doc.title || '資格証')}"/><figcaption>${escapeHtml(doc.title || '資格証')}</figcaption></figure>`).join('')}</div></section>`;
       }).join('');
@@ -949,8 +995,8 @@ export default function WorkerLedgerPage() {
         const workerName = matchQualificationPackWorker(entry.sourceWorker);
         if (!workerName) return { ...entry, worker_name: '', status: 'unmatched' as const, reason: '現在の作業員マスタと一致しません。' };
         const marker = `取込キー：${entry.sourceKey}`;
-        const recordExists = healthChecks.some((h) => normalizeWorkerName(h.worker_name) === normalizeWorkerName(workerName) && String(h.notes || '').includes(marker));
-        const documentExists = healthDocs.some((doc) => normalizeWorkerName(doc.worker_name) === normalizeWorkerName(workerName) && String(doc.title || '') === String(entry.title || ''));
+        const recordExists = healthChecks.some((h) => sameQualificationWorker(h.worker_name, workerName) && String(h.notes || '').includes(marker));
+        const documentExists = healthDocs.some((doc) => sameQualificationWorker(doc.worker_name, workerName) && String(doc.title || '') === String(entry.title || ''));
         const duplicate = recordExists && documentExists;
         return { ...entry, worker_name: workerName, recordExists, documentExists, status: duplicate ? 'duplicate' as const : 'new' as const, reason: duplicate ? '健診記録・健診書とも登録済みです。' : '' };
       });
@@ -991,7 +1037,7 @@ export default function WorkerLedgerPage() {
         const noteMarker = `取込キー：${row.sourceKey}`;
         if (!row.recordExists) {
           const genericSameDate = row.examType === '一般健康診断'
-            ? healthChecks.find((h) => normalizeWorkerName(h.worker_name) === normalizeWorkerName(row.worker_name) && h.exam_date === row.examDate && !String(h.notes || '').includes('健診種類：'))
+            ? healthChecks.find((h) => sameQualificationWorker(h.worker_name, row.worker_name) && h.exam_date === row.examDate && !String(h.notes || '').includes('健診種類：'))
             : undefined;
           const structuredNotes = [
             `健診種類：${row.examType}`,
@@ -1037,7 +1083,7 @@ export default function WorkerLedgerPage() {
 
   const printSelectedHealthDocuments = async () => {
     if (printSelectedWorkers.length === 0) return alert('印刷する作業員を1人以上チェックしてください。');
-    const docs = documents.filter((doc) => doc.document_type === 'health' && printSelectedWorkers.includes(doc.worker_name));
+    const docs = documents.filter((doc) => doc.document_type === 'health' && printSelectedWorkers.some(name => sameWorker(doc.worker_name, name)));
     if (docs.length === 0) return alert('選択した作業員に健康診断書が登録されていません。');
     const printWindow = window.open('', '_blank');
     if (!printWindow) return alert('印刷画面を開けませんでした。ブラウザのポップアップを許可してください。');
@@ -1048,7 +1094,7 @@ export default function WorkerLedgerPage() {
         return { ...doc, signedUrl: data?.signedUrl || '' };
       }));
       const sections = printSelectedWorkers.map((worker) => {
-        const workerDocs = withUrls.filter((doc) => doc.worker_name === worker && doc.signedUrl);
+        const workerDocs = withUrls.filter((doc) => sameWorker(doc.worker_name, worker) && doc.signedUrl);
         if (workerDocs.length === 0) return '';
         return `<section class="worker"><h1>${escapeHtml(worker)}　健康診断書</h1>${workerDocs.map((doc) => `<figure><img src="${escapeHtml(doc.signedUrl)}" alt="${escapeHtml(doc.title || '健康診断書')}"/><figcaption>${escapeHtml(doc.title || '健康診断書')}</figcaption></figure>`).join('')}</section>`;
       }).join('');
@@ -1062,7 +1108,7 @@ export default function WorkerLedgerPage() {
   };
 
   const printBasicProfile = () => {
-    const p = profiles.find((x) => x.worker_name === selectedWorker) || profileDraft;
+    const p = profileFor(selectedWorker) || profileDraft;
     const w = window.open('', '_blank');
     if (!w) return alert('印刷画面を開けませんでした。');
     const rows = [
@@ -1075,7 +1121,7 @@ export default function WorkerLedgerPage() {
   };
 
   const exportBasicProfileCsv = () => {
-    const p = profiles.find((x) => x.worker_name === selectedWorker) || profileDraft;
+    const p = profileFor(selectedWorker) || profileDraft;
     const rows = [
       ['作業員名', selectedWorker], ['正式氏名', p?.full_name || ''], ['社員番号', p?.employee_no || ''], ['雇用区分', p?.employment_type || ''],
       ['入社日', p?.hire_date || ''], ['生年月日', p?.birth_date || ''], ['血液型', p?.blood_type || ''], ['住所', p?.address || ''], ['緊急連絡先', p?.emergency_contact || ''], ['備考', p?.notes || '']
@@ -1085,6 +1131,7 @@ export default function WorkerLedgerPage() {
   };
 
   const uploadDocument = async (file: File, forcedType?: string, forcedTitle?: string) => {
+    if (!sameWorker(selectedWorker, selectedWorker)) return alert('作業員名を一意に確認できません。マスタの確認が必要です。');
     try {
       setUploading(true);
       const prepared = await compressImage(file);
@@ -1125,6 +1172,7 @@ export default function WorkerLedgerPage() {
 
         {error && <div className="rounded-2xl border border-rose-200 bg-rose-50 text-rose-800 p-4 font-bold">⚠️ {error}<div className="text-xs mt-1 font-medium">初回はSupabase用の追加SQLを実行してから使用してください。</div></div>}
 
+        {ambiguousWorkers.length > 0 && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">前後の空白を除くと同じ名前の作業員が複数います。誤表示防止のため該当者の照合を停止しています。マスタを確認してください。</div>}
         <nav className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2" aria-label="作業員管理メニュー">
           {([['dashboard','管理トップ','登録状況・要確認'],['ledger','作業員台帳','個人情報・登録編集'],['qualifications','資格・講習一覧','保有者を探す'],['health','健康診断一覧','受診日・期限'],['output','安全書類出力','名簿・証明書']] as const).map(([key,label,desc])=><button key={key} type="button" aria-pressed={section===key} onClick={()=>{if(key==='ledger'&&section==='ledger'&&detailOpen){closeWorker();return;}setSection(key);}} className={`rounded-xl border px-3 py-3 text-left transition ${section===key?'border-blue-700 bg-blue-700 text-white':'border-slate-200 bg-white text-slate-800 hover:bg-blue-50'}`}><div className="text-sm font-bold">{label}</div><div className={`text-xs mt-1 ${section===key?'text-blue-100':'text-slate-500'}`}>{desc}</div></button>)}
         </nav>
@@ -1145,7 +1193,7 @@ export default function WorkerLedgerPage() {
             <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-bold">作業員一覧</h2><p className="text-sm text-slate-500 mt-1">作業員を選択すると個人の詳細ページが開きます。</p></div><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="名前で検索" aria-label="名前で検索" className="rounded-lg border border-slate-300 px-3 py-2.5 w-full sm:w-64"/></div>
             <div className="max-w-md">{scopeButtons(ledgerScope,value=>{setLedgerScope(value);setQuery('');})}</div>
             <p className="text-sm text-slate-500 mt-4 mb-2">表示 {visibleWorkers.length} 名</p>
-            <div className="overflow-x-auto rounded-lg border"><table className="w-full min-w-[680px] text-sm text-left"><thead className="bg-slate-100 text-slate-600"><tr>{['氏名','雇用区分（台帳）','保有資格','最新健診日','登録状況','操作'].map(x=><th key={x} className="px-4 py-3 font-semibold">{x}</th>)}</tr></thead><tbody className="divide-y">{visibleWorkers.map(name=>{const p=profiles.find(x=>x.worker_name===name);const info=summaryFor(name);return <tr key={name} className="hover:bg-blue-50"><td className="p-4"><button onClick={()=>showWorker(name)} className="font-bold text-blue-800 text-left">{p?.full_name||name}</button>{p?.full_name&&p.full_name!==name&&<div className="text-xs text-slate-500">{name}</div>}{retiredNames.includes(name)&&<div className="text-xs text-slate-500">退職済み</div>}</td><td className="p-4">{p?.employment_type||'－'}</td><td className="p-4">{info.qCount}件</td><td className="p-4 whitespace-nowrap">{info.healthDate?fmtDate(info.healthDate):'未登録'}</td><td className="p-4">{hasRegisteredProfile(name)?'登録済み':'未登録'}{info.warning&&!retiredNames.includes(name)&&<div className="text-amber-800 text-xs mt-1">資格期限確認</div>}</td><td className="p-4"><button onClick={()=>showWorker(name)} className="rounded-lg border border-blue-200 bg-white text-blue-700 px-3 py-2 whitespace-nowrap font-bold">詳細を見る ›</button></td></tr>})}</tbody></table>{!visibleWorkers.length&&<p className="p-6 text-center text-slate-500">該当する作業員がいません。</p>}</div>
+            <div className="overflow-x-auto rounded-lg border"><table className="w-full min-w-[680px] text-sm text-left"><thead className="bg-slate-100 text-slate-600"><tr>{['氏名','雇用区分（台帳）','保有資格','最新健診日','登録状況','操作'].map(x=><th key={x} className="px-4 py-3 font-semibold">{x}</th>)}</tr></thead><tbody className="divide-y">{visibleWorkers.map(name=>{const p=profileFor(name);const info=summaryFor(name);return <tr key={name} className="hover:bg-blue-50"><td className="p-4"><button onClick={()=>showWorker(name)} className="font-bold text-blue-800 text-left">{p?.full_name||name}</button>{p?.full_name&&p.full_name!==name&&<div className="text-xs text-slate-500">{name}</div>}{retiredNames.includes(name)&&<div className="text-xs text-slate-500">退職済み</div>}</td><td className="p-4">{p?.employment_type||'－'}</td><td className="p-4">{info.qCount}件</td><td className="p-4 whitespace-nowrap">{info.healthDate?fmtDate(info.healthDate):'未登録'}</td><td className="p-4">{hasRegisteredProfile(name)?'登録済み':'未登録'}{info.warning&&!retiredNames.includes(name)&&<div className="text-amber-800 text-xs mt-1">資格期限確認</div>}</td><td className="p-4"><button onClick={()=>showWorker(name)} className="rounded-lg border border-blue-200 bg-white text-blue-700 px-3 py-2 whitespace-nowrap font-bold">詳細を見る ›</button></td></tr>})}</tbody></table>{!visibleWorkers.length&&<p className="p-6 text-center text-slate-500">該当する作業員がいません。</p>}</div>
           </section>}
 
           <main className="min-w-0" hidden={!detailOpen}>
