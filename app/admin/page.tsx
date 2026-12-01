@@ -9443,7 +9443,15 @@ export default function AdminPage() {
                     return { staff, entries, locations: Array.from(new Set(entries.map(r => String(r.location || '').trim()).filter(Boolean))) };
                   });
                   const attended = staffRows.filter(row => row.entries.length > 0);
-                  const notRecorded = staffRows.filter(row => row.entries.length === 0);
+                  // 退職日当日までは対象。確認日が退職日の翌日以降なら未記載候補から除外する。
+                  // 職長マスタにも同じ氏名がある場合も、作業員マスタの退職設定を優先する。
+                  const notRecorded = staffRows.filter(row => {
+                    if (row.entries.length !== 0) return false;
+                    const worker = (settings.workers || []).find((w: any) =>
+                      String(w?.name || '').trim() === String(row.staff || '').trim()
+                    );
+                    return !isWorkerRetiredOnDate(worker, chosen);
+                  });
                   const weekday = ['日','月','火','水','木','金','土'][new Date(`${chosen}T12:00:00`).getDay()];
                   const pickerDays = getDaysInMonth(viewerAttendancePickerMonth);
                   const firstWeekday = new Date(`${viewerAttendancePickerMonth}-01T12:00:00`).getDay();
