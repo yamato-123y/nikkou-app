@@ -682,6 +682,10 @@ export default function AdminPage() {
     };
     const frame = requestAnimationFrame(() => {
       requestAnimationFrame(() => {
+        if (viewerSection === 'home') {
+          window.scrollTo({ top: 0, behavior: 'auto' });
+          return;
+        }
         const target = document.getElementById(targets[viewerSection]);
         if (!target) return;
         const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -8231,9 +8235,15 @@ export default function AdminPage() {
             </button>
           )}
 
-          <button onClick={fetchData} className="min-w-0 flex-1 md:flex-none bg-blue-50 hover:bg-blue-100 text-blue-600 px-2 md:px-4 py-2.5 rounded-xl font-normal text-xs md:text-base transition flex items-center justify-center gap-1.5">
-            🔄 <span className="hidden sm:inline">最新の状態にする</span><span className="sm:hidden">更新</span>
-          </button>
+          {authRole === 'viewer' ? (
+            <button type="button" onClick={() => { setViewerSection('home'); window.scrollTo({ top: 0, behavior: 'auto' }); }} className="min-w-0 flex-1 md:flex-none bg-blue-50 hover:bg-blue-100 text-blue-600 px-2 md:px-4 py-2.5 rounded-xl font-medium text-xs md:text-base transition flex items-center justify-center gap-1.5">
+              ← 社長ホームへ戻る
+            </button>
+          ) : (
+            <button onClick={fetchData} className="min-w-0 flex-1 md:flex-none bg-blue-50 hover:bg-blue-100 text-blue-600 px-2 md:px-4 py-2.5 rounded-xl font-normal text-xs md:text-base transition flex items-center justify-center gap-1.5">
+              🔄 <span className="hidden sm:inline">最新の状態にする</span><span className="sm:hidden">更新</span>
+            </button>
+          )}
           <button
             onClick={() => {
               setIsAuthed(false);
@@ -8868,12 +8878,6 @@ export default function AdminPage() {
         </section>
       )}
 
-      {authRole === 'viewer' && (
-        <div className="bg-orange-50 border border-orange-200 text-orange-800 p-4 rounded-2xl font-bold text-center text-sm md:text-lg shadow-xs">
-          👑 社長モードで表示しています。（データの確認が可能です）
-        </div>
-      )}
-
       {authRole === 'viewer' && (() => {
         const activeSummary = activeLocList.map((loc: any) => {
           const c = calculateCosts(loc.name);
@@ -8898,7 +8902,6 @@ export default function AdminPage() {
               <div className="px-4 pt-4 pb-3">
                 <div className="flex items-start gap-3">
                   <div className="min-w-0 flex-1">
-                    <div className="text-[14px] font-medium text-orange-700">👑 社長モード</div>
                     <h2 className="mt-1 text-[28px] leading-tight font-semibold text-slate-950">
                       現在の会社状況
                     </h2>
@@ -8907,13 +8910,6 @@ export default function AdminPage() {
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={fetchData}
-                    className="shrink-0 rounded-xl bg-slate-100 px-4 py-3 text-[17px] font-medium text-slate-800 active:bg-slate-200"
-                  >
-                    🔄 更新
-                  </button>
                 </div>
               </div>
 
@@ -9086,13 +9082,8 @@ export default function AdminPage() {
 
             </>}
             {viewerSection !== 'home' && (
-              <div className="rounded-2xl border border-slate-200 bg-white p-3 flex items-center justify-between gap-3 shadow-sm">
-                <button type="button" onClick={() => setViewerSection('home')} className="min-h-[48px] rounded-xl border border-slate-200 bg-slate-100 px-4 py-2 text-[16px] font-bold text-slate-900">
-                  ← 社長ホーム
-                </button>
-                <span className="min-w-0 break-words text-right text-[16px] font-bold text-slate-700">
-                  {viewerSection === 'sites' ? '現場の状況' : viewerSection === 'reports' ? '日報を見る' : viewerSection === 'attendance' ? '出勤状況' : '経費の流れ'}
-                </span>
+              <div className="px-2 text-[16px] font-bold text-slate-700">
+                {viewerSection === 'sites' ? '現場の状況' : viewerSection === 'reports' ? '日報を見る' : viewerSection === 'attendance' ? '出勤状況' : '経費の流れ'}
               </div>
             )}
             {viewerSection === 'costs' && (
@@ -9210,8 +9201,7 @@ export default function AdminPage() {
 
       {/* 稼働中の現場サマリー */}
       <div id="admin-sites" className={`${authRole === 'viewer' && viewerSection !== 'sites' ? 'hidden' : ''} ${adminViewClass('sites')} scroll-mt-6 bg-white p-4 md:p-6 rounded-2xl md:rounded-3xl shadow-sm border border-slate-200 space-y-5`}>
-        {authRole === 'viewer' && <div id="viewer-mobile-sites" className="scroll-mt-4"><button type="button" onClick={() => setViewerSection('home')} className="w-full min-h-[48px] rounded-xl bg-slate-900 text-white text-[16px] font-bold mb-4">← 社長ホームへ戻る</button></div>}
-        <div>
+        <div id={authRole === 'viewer' ? 'viewer-mobile-sites' : undefined} className="scroll-mt-4">
           <h2 className="text-xl md:text-2xl font-bold text-slate-900">🏢 現場ごとの原価・利益を見る</h2>
           <p className="mt-1 text-sm text-slate-500">稼働中の現場を選ぶと、売上・経費・利益と詳しい内訳を確認できます。</p>
         </div>
@@ -12078,8 +12068,7 @@ export default function AdminPage() {
 
       {/* 送信された日報一覧（カレンダー＆現場別リスト） */}
       <div className={`${authRole === 'viewer' ? (viewerSection !== 'reports' ? 'hidden' : '') : adminViewClass('reports')} bg-white p-4 md:p-8 rounded-2xl md:rounded-3xl shadow-sm border border-slate-100 space-y-6`}>
-        {authRole === 'viewer' && <div id="viewer-mobile-reports" className="scroll-mt-4"><button type="button" onClick={() => setViewerSection('home')} className="w-full min-h-[48px] rounded-xl bg-slate-900 text-white text-[16px] font-bold">← 社長ホームへ戻る</button></div>}
-        <div className="flex justify-between items-center flex-wrap gap-3">
+        <div id={authRole === 'viewer' ? 'viewer-mobile-reports' : undefined} className="flex justify-between items-center flex-wrap gap-3 scroll-mt-4">
           <h2 className="text-xl md:text-2xl font-bold text-slate-900">📥 送信された日報一覧（現場別リスト）</h2>
           {authRole === 'admin' && (
             <div className="flex items-center flex-wrap gap-2">
