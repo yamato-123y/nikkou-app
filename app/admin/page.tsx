@@ -2,6 +2,7 @@
 
 import { useState, useEffect, Fragment, useRef } from 'react';
 import { cleanMiscExpenses, emptyMiscExpense, miscFields, miscText, miscTotal, miscLabel, miscAmount, readMiscExpenses } from '../lib/misc-expenses';
+import { isTripSite, isTripSiteMaster, hasTripReportData, hasUnokeFuel } from '../lib/trip-site';
 import * as XLSX from 'xlsx-js-style';
 import { readCompanyCalendarHolidayPdf } from './company-calendar-pdf';
 import ScheduleEditor from './schedule-editor';
@@ -3103,7 +3104,7 @@ export default function AdminPage() {
     if (authRole === 'viewer') return;
     const list = [...(settings[key] || [])];
     list[idx] = { 
-      ...list[idx], 
+      ...(key === 'locations' && typeof list[idx] === 'string' ? { name: list[idx] } : list[idx]), 
       [field]: field === 'price' ? (Number(value) || 0) : value 
     };
     setSettings({ ...settings, [key]: list });
@@ -11256,6 +11257,13 @@ export default function AdminPage() {
                                     </select>
                                   </div>
 
+                                  {(form.lLocationType || 'site') !== 'yard' && (
+                                    <label className="col-span-2 flex items-center gap-2 text-sm font-bold text-slate-700">
+                                      <input type="checkbox" checked={form.lIsTripSite === true} onChange={e=>setForm({...form, lIsTripSite: e.target.checked})} />
+                                      出張現場（石川県用リース・宇野気石油を表示）
+                                    </label>
+                                  )}
+
                                   {(form.lLocationType || 'site') === 'yard' && (
                                     <div>
                                       <label className="block text-xs font-bold text-slate-600 mb-1">置場責任者</label>
@@ -11327,6 +11335,7 @@ export default function AdminPage() {
                                           name: form.lName,
                                           shortName: form.lShortName || '',
                                           locationType,
+                                          isTripSite: locationType !== 'yard' && form.lIsTripSite === true,
                                           yardManager: locationType === 'yard'
                                             ? (form.lYardManager || '湯浅')
                                             : '',
@@ -11335,7 +11344,7 @@ export default function AdminPage() {
                                           price: Number(form.lPrice) || 0,
                                           isFinished: false
                                         },
-                                        ['lName', 'lShortName', 'lLocationType', 'lYardManager', 'lKentaiKyo', 'lClosingDay', 'lPrice']
+                                        ['lName', 'lShortName', 'lLocationType', 'lIsTripSite', 'lYardManager', 'lKentaiKyo', 'lClosingDay', 'lPrice']
                                       );
                                     }}
                                     className="col-span-2 h-[42px] bg-slate-800 hover:bg-slate-900 text-white px-4 rounded-xl font-bold text-sm shadow-sm transition text-center"
@@ -11527,7 +11536,7 @@ export default function AdminPage() {
                                       <span className="shrink-0 text-[11px] text-slate-500 w-8">{idx + 1}.</span>
                                       <span className="flex-1 min-w-0 break-words text-sm font-medium text-slate-800">{sec.isSub ? `${item.company || '未入力'} / ${item.task || ''}` : (sec.isDisp || sec.isScrap) ? `${item.location || '未入力'} / ${item.item || ''}` : (typeof item === 'string' ? item : (item?.name || '名称未入力'))}<span className="block md:hidden text-xs font-normal text-slate-600 mt-0.5">{sec.key === 'workers' ? (({yamato:'大和社員',trainee:'実習生',none:'その他'} as Record<string,string>)[getWorkerCalendarTypeOnDate(item, new Date().toLocaleDateString('sv-SE'))] || 'その他') : sec.key === 'locations' ? (item?.isFinished ? '完了済み' : '未完了') : (sec.isDisp || sec.isScrap) ? (item?.unit || '') : ''}{!sec.isNoPrice && !sec.isScrap && item?.price !== undefined && <span className="sm:hidden">　{Number(item.price || 0).toLocaleString('ja-JP')}円</span>}</span></span>
                                       {sec.key === 'workers' && <span className="hidden md:block w-28 shrink-0 text-sm text-slate-700">{({yamato:'大和社員',trainee:'実習生',none:'その他'} as Record<string,string>)[getWorkerCalendarTypeOnDate(item, new Date().toLocaleDateString('sv-SE'))] || 'その他'}<span className="block text-xs text-slate-500">{isWorkerRetiredOnDate(item, new Date().toLocaleDateString('sv-SE')) ? '退職済み' : '在籍中'}</span></span>}
-                                      {sec.key === 'locations' && <span className="hidden md:block w-24 shrink-0 text-sm text-slate-700">{item?.isFinished ? '完了済み' : '未完了'}</span>}
+                                      {sec.key === 'locations' && <span className="hidden md:block w-24 shrink-0 text-sm text-slate-700">{item?.isFinished ? '完了済み' : '未完了'}{isTripSiteMaster(item) ? '・出張' : ''}</span>}
                                       {(sec.isDisp || sec.isScrap) && <span className="hidden md:block w-16 shrink-0 text-sm text-slate-700 break-words">{item?.unit || '—'}</span>}
                                       {!sec.isNoPrice && !sec.isScrap && <span className="hidden sm:block w-28 shrink-0 text-right text-sm tabular-nums text-slate-700">{item?.price === undefined ? '—' : `${Number(item.price || 0).toLocaleString('ja-JP')}円`}</span>}
                                       <span className="w-20 text-center shrink-0 rounded-md bg-white text-blue-700 border border-blue-200 px-2 py-1 text-xs font-semibold group-open:bg-blue-600 group-open:text-white">編集 <span className="group-open:hidden">▼</span><span className="hidden group-open:inline">▲</span></span>
@@ -11660,6 +11669,13 @@ export default function AdminPage() {
                                             <option value="yard">置場</option>
                                           </select>
                                         </div>
+
+                                        {(typeof item === 'string' ? item !== '置場' : item.name !== '置場' && item.locationType !== 'yard') && (
+                                          <label className="md:col-span-2 flex items-center gap-2 text-sm font-bold text-slate-700">
+                                            <input type="checkbox" checked={isTripSiteMaster(item)} onChange={e=>updateItemField(sec.key, idx, 'isTripSite', e.target.checked)} />
+                                            出張現場（石川県用リース・宇野気石油を表示）
+                                          </label>
+                                        )}
 
                                         {(
                                           typeof item === 'string'
@@ -11920,7 +11936,7 @@ export default function AdminPage() {
                         <div>
                           <div className="text-[11px] font-extrabold px-2.5 py-1 rounded-full bg-white border border-slate-200 text-indigo-700 inline-flex mb-1.5">石川県専用</div>
                           <h3 className="text-lg md:text-xl font-extrabold text-indigo-950">🗾 石川県用リースマスタ</h3>
-                          <p className="text-xs md:text-sm text-indigo-700 mt-1">リース業者 → カテゴリー → 名称 → 日額単価の順で、徳本の石川県出張用リースをまとめて登録します。</p>
+                          <p className="text-xs md:text-sm text-indigo-700 mt-1">リース業者 → カテゴリー → 名称 → 日額単価の順で、出張現場の石川県用リースをまとめて登録します。</p>
                           <p className="text-xs text-slate-500 mt-1.5">※保存先は従来どおり「石川県用 重機・アタッチメント・その他機械」のままです。既存データもそのまま使用します。</p>
                         </div>
                         
@@ -12342,7 +12358,7 @@ export default function AdminPage() {
                               <div className="text-sm text-slate-700 font-medium grid grid-cols-2 md:grid-cols-4 gap-2 bg-slate-50 p-2.5 rounded-xl border">
                                 <div>軽油: <b>{r.fuel || 0} L</b></div>
                                 <div>レギュラー: <b>{formatAmount(r.regularPrice || 0)}</b></div>
-                                {r.location?.includes('旧河北郡市クリーンセンター') && (
+                                {(isTripSite(settings.locations, r.location) || hasUnokeFuel(r)) && (
                                   <div className="col-span-2">
                                     宇野気石油 合計: <b>{(Number(r.unokeFuel || 0) + Number(r.unokeRegular || 0)).toLocaleString('ja-JP')} L</b>
                                   </div>
@@ -12581,7 +12597,7 @@ export default function AdminPage() {
                               <div className="text-sm text-slate-700 font-medium grid grid-cols-2 md:grid-cols-4 gap-2 bg-slate-50 p-2.5 rounded-xl border">
                                 <div>軽油: <b>{r.fuel || 0} L</b></div>
                                 <div>レギュラー: <b>{formatAmount(r.regularPrice || 0)}</b></div>
-                                {r.location?.includes('旧河北郡市クリーンセンター') && (
+                                {(isTripSite(settings.locations, r.location) || hasUnokeFuel(r)) && (
                                   <div className="col-span-2">
                                     宇野気石油 合計: <b>{(Number(r.unokeFuel || 0) + Number(r.unokeRegular || 0)).toLocaleString('ja-JP')} L</b>
                                   </div>
@@ -12755,7 +12771,7 @@ export default function AdminPage() {
                             ['ETC', (Number(r.etcPrice || 0)).toLocaleString('ja-JP') + ' 円'],
                             ['駐車場代', (Number(r.parkingPrice || 0)).toLocaleString('ja-JP') + ' 円']
                           ].map(([label, value]) => <div key={label} className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-slate-500 mb-1">{label}</div><div className="font-bold text-slate-900 break-words">{value}</div></div>)}
-                          {r.location?.includes('旧河北郡市クリーンセンター') && <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-slate-500 mb-1">宇野気石油 合計</div><div className="font-bold">{(Number(r.unokeFuel || 0) + Number(r.unokeRegular || 0)).toLocaleString('ja-JP')} L</div></div>}
+                          {(isTripSite(settings.locations, r.location) || hasUnokeFuel(r)) && <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-slate-500 mb-1">宇野気石油 合計</div><div className="font-bold">{(Number(r.unokeFuel || 0) + Number(r.unokeRegular || 0)).toLocaleString('ja-JP')} L</div></div>}
                           {readMiscExpenses(r).length > 0 && <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-slate-500 mb-1">雑費</div>{readMiscExpenses(r).map((row,i)=><div key={i}>{miscText(row)}</div>)}<div className="font-bold">合計 {formatAmount(r.otherPrice || 0)}</div></div>}
                         </div>
                       </section>
@@ -14902,6 +14918,7 @@ export default function AdminPage() {
                 </div>
               </div>
 
+              {(isTripSite(settings.locations, editingReport.location) || hasTripReportData(editingReport)) && (
               <div className="bg-indigo-50/60 p-5 md:p-6 rounded-3xl border border-indigo-200 space-y-4">
                 <h3 className="text-sm font-bold text-indigo-800 uppercase tracking-wider">🗾 石川県出張用リース機器</h3>
 
@@ -14972,11 +14989,9 @@ export default function AdminPage() {
                 </div>
               </div>
 
-              {(
-                editingReport.location?.includes('旧河北郡市クリーンセンター') ||
-                editingReport.manager === '徳本' ||
-                (Array.isArray(editingReport.ishikawaCustomMachines) && editingReport.ishikawaCustomMachines.length > 0)
-              ) && (
+              )}
+
+              {(isTripSite(settings.locations, editingReport.location) || hasTripReportData(editingReport)) && (
                 <div className="bg-indigo-50/60 p-5 md:p-6 rounded-3xl border border-indigo-200 space-y-3">
                   <div className="flex justify-between items-center">
                     <h3 className="text-sm font-bold text-indigo-800 uppercase tracking-wider">📦 石川県 リスト以外の機械（自由入力）</h3>
@@ -15046,7 +15061,7 @@ export default function AdminPage() {
               <div className="bg-slate-50/80 p-5 md:p-6 rounded-3xl border border-slate-200/60 space-y-4">
                 <h3 className="text-sm font-bold text-slate-600 uppercase tracking-wider">⛽ 燃料・経費</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {editingReport.location?.includes('旧河北郡市クリーンセンター') ? (
+                  {(isTripSite(settings.locations, editingReport.location) || hasUnokeFuel(editingReport)) ? (
                     <>
                       <div>
                         <label className="text-xs font-bold text-slate-600 block mb-1.5">⛽ 軽油（大阪） (L)</label>
