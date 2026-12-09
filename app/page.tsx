@@ -1,6 +1,7 @@
 'use client';
 import { useState, useEffect } from 'react';
 import { cleanMiscExpenses, emptyMiscExpense, miscFields, miscText, miscTotal, readMiscExpenses } from './lib/misc-expenses';
+import { isTripSite, hasTripReportData } from './lib/trip-site';
 import PushOptIn from './components/push-opt-in';
 
 // リース品の互換識別：
@@ -134,7 +135,7 @@ export default function Home() {
   const [etcPrice, setEtcPrice] = useState('');
   const [parkingPrice, setParkingPrice] = useState('');
 
-  // ★ 宇野気石油用の燃料ステート（職長が徳本の場合用）
+  // ★ 宇野気石油用の燃料ステート（出張現場用）
   const [unokeFuel, setUnokeFuel] = useState('');
   const [unokeRegular, setUnokeRegular] = useState('');
 
@@ -1099,12 +1100,12 @@ export default function Home() {
   // 確認モーダル内での「この内容で送信する」ボタン
   const handleConfirmedSubmit = async () => {
     if (isSubmitting) return;
+    if (!isIshikawaActive && hasPendingTripData() && !window.confirm('下書き等に石川県用リース・宇野気石油の入力が残っています。この現場は出張現場ではないため、これらを含めずに送信しますか？')) return;
 
     try {
       setIsSubmitting(true);
 
-      // 職長が徳本以外の場合、石川県や宇野気石油の選択状態をクリア・調整する
-      const isIshikawaActive = manager === '徳本';
+      // 現場マスタの出張設定に従って送信する。
 
       const reportPayload: any = {
           date, location, manager: effectiveManager, reporter: effectiveReporter, workers: selectedWorkers,
@@ -1430,6 +1431,20 @@ export default function Home() {
     const locName = typeof l === 'string' ? l : l?.name;
     return locName === location;
   });
+  const isIshikawaActive = isTripSite(settings.locations, location);
+  const hasPendingTripData = () => hasTripReportData({ ishikawaLeaseHeavy, ishikawaLeaseAttach, ishikawaLeaseOther, ishikawaCustomMachines, unokeFuel, unokeRegular });
+  const clearTripInputs = () => {
+    setIshikawaLeaseHeavy([]); setIshikawaLeaseAttach([]); setIshikawaLeaseOther([]);
+    setIshikawaCustomMachines([]); setIsOpenIshikawa(false); setUnokeFuel(''); setUnokeRegular('');
+  };
+  const changeReportLocation = (next: string) => {
+    if (next === location) return;
+    if (!isTripSite(settings.locations, next) && hasPendingTripData()) {
+      if (!window.confirm('選択先は出張現場ではありません。石川県用リース・宇野気石油の入力を取り消して現場を変更しますか？')) return;
+      clearTripInputs();
+    }
+    setLocation(next);
+  };
   const isStorageYardSelected = !!location && (
     location === '置場' ||
     (typeof selectedLocationMaster === 'object' && selectedLocationMaster?.locationType === 'yard')
@@ -1525,6 +1540,7 @@ export default function Home() {
     const hasMeaningfulInput = selectedWorkers.length > 0 || subcontractors.length > 0 || Object.values(jobTypesCount || {}).some((v:any) => Number(v || 0) > 0) ||
       leaseHeavy.length > 0 || leaseAttach.length > 0 || leaseOther.length > 0 ||
       ishikawaLeaseHeavy.length > 0 || ishikawaLeaseAttach.length > 0 || ishikawaLeaseOther.length > 0 ||
+      ishikawaCustomMachines.length > 0 || !!unokeFuel || !!unokeRegular ||
       mokCustomMachines.length > 0 || otherLeases.length > 0 || selectedOwnMachines.length > 0 || selectedVehicles.length > 0 ||
       disposals.length > 0 || scraps.length > 0 || yardGeneralRequests.length > 0 ||
       !!description.trim() || !!officeMessage.trim() || !!fuel || !!regularPrice || !!etcPrice || !!parkingPrice || cleanMiscExpenses(otherExpenses).length > 0;
@@ -2169,7 +2185,7 @@ export default function Home() {
                 </div>
               )}
 
-              {(leaseHeavy.length > 0 || leaseAttach.length > 0 || leaseOther.length > 0 || (manager === '徳本' && (ishikawaLeaseHeavy.length > 0 || ishikawaLeaseAttach.length > 0 || ishikawaLeaseOther.length > 0 || ishikawaCustomMachines.length > 0)) || selectedOwnMachines.length > 0 || selectedVehicles.length > 0 || otherLeases.length > 0) && (
+              {(leaseHeavy.length > 0 || leaseAttach.length > 0 || leaseOther.length > 0 || (isIshikawaActive && (ishikawaLeaseHeavy.length > 0 || ishikawaLeaseAttach.length > 0 || ishikawaLeaseOther.length > 0 || ishikawaCustomMachines.length > 0)) || selectedOwnMachines.length > 0 || selectedVehicles.length > 0 || otherLeases.length > 0) && (
                 <div>
                   <span className="font-bold text-slate-500 block text-xs">重機・車両・リース</span>
                   <span className="font-bold text-slate-800">
@@ -2178,7 +2194,7 @@ export default function Home() {
                       ...summarizeLeaseSelections(leaseHeavy),
                       ...summarizeLeaseSelections(leaseAttach),
                       ...summarizeLeaseSelections(leaseOther),
-                      ...(manager === '徳本' ? [
+                      ...(isIshikawaActive ? [
                         ...summarizeLeaseSelections(ishikawaLeaseHeavy),
                         ...summarizeLeaseSelections(ishikawaLeaseAttach),
                         ...summarizeLeaseSelections(ishikawaLeaseOther),
@@ -2190,14 +2206,14 @@ export default function Home() {
                 </div>
               )}
 
-              {(fuel || regularPrice || etcPrice || parkingPrice || (manager === '徳本' && (unokeFuel || unokeRegular))) && (
+              {(fuel || regularPrice || etcPrice || parkingPrice || (isIshikawaActive && (unokeFuel || unokeRegular))) && (
                 <div>
                   <span className="font-bold text-slate-500 block text-xs">燃料・経費</span>
                   <span className="font-bold text-slate-800">
                     {fuel ? `軽油:${fuel}L ` : ''}
                     {regularPrice ? `レギュラー:${regularPrice}円 ` : ''}
-                    {manager === '徳本' && unokeFuel ? `宇野気石油 軽油:${unokeFuel}L ` : ''}
-                    {manager === '徳本' && unokeRegular ? `宇野気石油 レギュラー:${unokeRegular}L ` : ''}
+                    {isIshikawaActive && unokeFuel ? `宇野気石油 軽油:${unokeFuel}L ` : ''}
+                    {isIshikawaActive && unokeRegular ? `宇野気石油 レギュラー:${unokeRegular}L ` : ''}
                     {etcPrice ? `ETC:${etcPrice}円 ` : ''}
                     {parkingPrice ? `駐車場:${parkingPrice}円` : ''}
                   </span>
@@ -2299,7 +2315,7 @@ export default function Home() {
 
            <div>
              <label className="text-base font-bold text-slate-950 block mb-2">【現場名】</label>
-             <select value={location} onChange={e=>setLocation(e.target.value)} className="w-full p-4 border-2 rounded-2xl font-bold text-lg bg-white text-slate-950 box-border block">
+             <select value={location} onChange={e=>changeReportLocation(e.target.value)} className="w-full p-4 border-2 rounded-2xl font-bold text-lg bg-white text-slate-950 box-border block">
                <option value="">現場を選択してください</option>
                {(settings.locations || [])
                  .filter((l: any) => {
@@ -2354,20 +2370,7 @@ export default function Home() {
                  <label className="text-base font-bold text-slate-950 block mb-2">【職長】</label>
                  <select 
                    value={manager} 
-                   onChange={e => {
-                     const newManager = e.target.value;
-                     setManager(newManager);
-                     // 職長が「徳本」以外に変更された場合、石川県や宇野気石油の選択状態をリセットする
-                     if (newManager !== '徳本') {
-                       setIshikawaLeaseHeavy([]);
-                       setIshikawaLeaseAttach([]);
-                       setIshikawaLeaseOther([]);
-                       setIshikawaCustomMachines([]);
-                       setIsOpenIshikawa(false);
-                       setUnokeFuel('');
-                       setUnokeRegular('');
-                     }
-                   }} 
+                   onChange={e => setManager(e.target.value)}
                    className="w-full p-4 border-2 rounded-2xl font-bold text-lg bg-white text-slate-950 box-border block"
                  >
                    <option value="">職長を選択してください</option>
@@ -3267,8 +3270,8 @@ export default function Home() {
              );
            })()}
 
-           {/* 石川県出張用リース選択セクション（職長が「徳本」の場合のみ表示） */}
-           {manager === '徳本' && (
+           {/* 石川県出張用リース選択セクション（出張現場の場合のみ表示） */}
+           {isIshikawaActive && (
              <div className="space-y-4 bg-indigo-50/70 p-5 rounded-3xl border-2 border-indigo-200 animate-fadeIn">
                <button
                  type="button"
@@ -3467,8 +3470,8 @@ export default function Home() {
              <input type="number" placeholder="0" value={regularPrice} onChange={e=>setRegularPrice(e.target.value)} className="w-full max-w-full min-w-0 p-4 border-2 rounded-2xl font-bold text-xl bg-white text-slate-950 box-border block" />
            </div>
 
-           {/* ★ 職長が「徳本」の場合のみ表示する「宇野気石油」の燃料入力枠 */}
-           {manager === '徳本' && (
+           {/* ★ 出張現場の場合のみ表示する「宇野気石油」の燃料入力枠 */}
+           {isIshikawaActive && (
              <div className="bg-indigo-50/70 p-4 rounded-2xl border-2 border-indigo-200 space-y-4 animate-fadeIn">
                <div className="text-sm font-black text-indigo-950 bg-indigo-200 px-3 py-1.5 rounded-lg inline-block">
                  ⛽ 宇野気石油 分
