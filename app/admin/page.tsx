@@ -15191,264 +15191,181 @@ export default function AdminPage() {
           { key: 'other', label: 'その他', icon: '📦', value: Number(modalData.otherCost || 0) + Number(modalData.customExtraExpenseTotal || 0) }
         ];
 
-        const aggregateNameCounts = (field: string) => {
-          const map: { [key: string]: number } = {};
-          (modalData.reportsWithIndex || []).forEach((r: any) => {
-            (Array.isArray(r?.[field]) ? r[field] : []).forEach((name: string) => {
-              if (!name) return;
-              map[name] = (map[name] || 0) + 1;
-            });
+        // Read-only presentation ledger. Reuse the existing cost totals; do not change accounting or saved reports.
+        type ViewerLine = { category: string; name: string; month: string; amount: number; quantity?: number; unit?: string; price?: number; note?: string; reference?: number; overtime?: number };
+        const detailLines: ViewerLine[] = [];
+        const unknownMonth = '月別に特定できない金額';
+        const monthOf = (date: string) => {
+          const normalized = normalizeDateStr(String(date || ''));
+          return /^\d{4}-\d{2}/.test(normalized) ? normalized.slice(0, 7) : unknownMonth;
+        };
+        const add = (category: string, name: string, month: string, amount: number, quantity?: number, unit?: string, price?: number, note?: string, reference?: number) => {
+          detailLines.push({ category, name, month, amount: Number(amount) || 0, quantity, unit, price, note, reference });
+        };
+        const siteReports = modalData.reportsWithIndex || [];
+        const siteOverride = costOverrides[modalLocation] || {};
+        const hasValue = (v: any) => v !== undefined && v !== null && v !== '';
+        const isSpecialFuel = modalLocation === '旧河北郡市クリーンセンター等解体工事(石川県)';
+        const hasUnoke = isSpecialFuel && (hasValue(siteOverride.unokeTotal) || Object.values(siteOverride.unokeMonthly || {}).some(hasValue));
+        // The legacy special site's fuel total can differ from fuelCost + regularCost.
+        const fuelRow = expenseRows.find(r => r.key === 'fuel');
+        if (fuelRow) fuelRow.value = modalData.confirmedFuelCombinedCost;
+        for (const r of siteReports) {
+          const ym = monthOf(r.date);
+          const dc = calculateReportDailyCost(r);
+          const snap = r.costSnapshot;
+          let laborShown = 0;
+          for (const name of (Array.isArray(r.workers) ? r.workers : [])) {
+            const master = (settings.workers || []).find((x: any) => x.name === name);
+            const saved = snap?.workerPrices?.[name];
+            const hours = Math.max(0, Number(r.workerOvertimeHours?.[name] || 0));
+            const half = !!r.workerHalfDay?.[name];
+            const price = Number(saved?.dailyPrice ?? master?.price ?? 0);
+            const total = snap?.totals && !saved ? 0 : Number(saved?.total ?? ((half ? Math.round(price / 2) : price) + Math.round(price / (Number(master?.shiftHours || 8) === 7 ? 7 : 8) * hours)));
+            laborShown += total;
+            add('labor', name, ym, total, half ? 0.5 : 1, '人工', snap?.totals && !saved ? undefined : price, snap?.totals && !saved ? '保存単価不明' : undefined);
+            detailLines[detailLines.length - 1].overtime = Number(saved?.overtimeHours ?? hours);
+          }
+          if (Math.abs(Number(dc.lCost || 0) - laborShown) > 0.000001) add('labor', '日報保存額との差額（個人別不明）', ym, Number(dc.lCost || 0) - laborShown);
+          for (const [category, field, masterKey, totalKey] of [['vehicle','vehicles','vehicles','vehicleC'],['ownMachine','ownMachines','companyMachines','ownMachineC']]) {
+            let shown = 0;
+            for (const name of (Array.isArray(r[field]) ? r[field] : [])) {
+              const master = (settings[masterKey] || []).find((x: any) => x.name === name);
+              const saved = snap?.masterPrices?.[masterKey]?.[name];
+              const price = snap?.totals ? (hasValue(saved) ? Number(saved) : undefined) : (master ? Number(master.price || 0) : undefined);
+              shown += price ?? 0;
+              add(category, name, ym, price ?? 0, 1, '台日', price, price === undefined ? '単価不明' : undefined);
+            }
+            const diff = Number((dc as any)[totalKey] || 0) - shown;
+            if (Math.abs(diff) > 0.000001) add(category, '日報保存額との差額（機械別不明）', ym, diff);
+          }
+          const subRows = Array.isArray(r.subcontractors) ? r.subcontractors : [];
+          subRows.forEach((sub: any, i: number) => {
+            const line = getEffectiveSubcontractorInvoiceLine(modalLocation, r, sub, i);
+            add('subcontractor', `${line.company}／${line.task}`, monthOf(line.date), line.amount, line.count, '人', line.unitPrice);
           });
-          return Object.entries(map)
-            .map(([name, count]) => ({ name, count }))
-            .sort((a: any, b: any) => b.count - a.count || a.name.localeCompare(b.name, 'ja'));
+          add('road', 'ETC', ym, dc.eC);
+          add('road', '駐車場', ym, dc.pC);
+          let miscShown = 0;
+          readMiscExpenses(r).forEach(row => {
+            const amount = miscAmount(row); miscShown += amount;
+            add('other', miscLabel(row), ym, amount, 1, '件', undefined, row.price === '' ? '金額未入力' : undefined);
+          });
+          if (Math.abs(Number(dc.oC || 0) - miscShown) > 0.000001) add('other', '日報保存額との差額', ym, Number(dc.oC || 0) - miscShown);
+          if (!hasUnoke) add('fuel', 'レギュラー等', ym, dc.regularPrice);
+          if (Number(r.unokeFuel || 0) || Number(r.unokeRegular || 0)) {
+            if (Number(r.unokeFuel || 0)) add('fuel', '宇野気石油・軽油', ym, 0, Number(r.unokeFuel), 'L', undefined, '使用量のみ・請求額は別表示');
+            if (Number(r.unokeRegular || 0)) add('fuel', '宇野気石油・レギュラー', ym, 0, Number(r.unokeRegular), 'L', undefined, '使用量のみ・請求額は別表示');
+          }
+        }
+        // External labour line adjustments already used by calculateCosts. Keep unallocated site totals separate.
+        const subApplication = getAppliedSubcontractorInvoices(modalLocation, siteReports);
+        siteReports.forEach((r: any) => (Array.isArray(r.subcontractors) ? r.subcontractors : []).forEach((sub: any, i: number) => {
+          const line = getEffectiveSubcontractorInvoiceLine(modalLocation, r, sub, i);
+          const delta = Number(subApplication.adjustmentByLine[line.lineKey] || 0);
+          if (delta) add('subcontractor', `${line.company}／${line.task}`, monthOf(line.date), delta, undefined, undefined, undefined, '既存の請求書差額配分を反映');
+        }));
+        for (const row of modalData.subcontractorBreakdown || []) {
+          const delta = Number(row.confirmedTotal || 0) - Number(row.reportTotal || 0);
+          if (delta) add('subcontractor', `${row.company}／${row.task}`, unknownMonth, delta, undefined, undefined, undefined, '業者別手動調整');
+        }
+        for (const row of modalData.customSubsList || []) add('subcontractor', `${row.company}／${row.task || '一括請負'}`, unknownMonth, Number(row.price || 0), undefined, undefined, undefined, '一括請負・月未登録');
+        // Lease invoices replace covered estimates. Never add both to the expense total.
+        const leaseApplication = getLeaseCostApplication(modalLocation);
+        for (const line of leaseApplication.lines) {
+          const covered = leaseApplication.coveredLineKeys.has(String(line.lineKey || ''));
+          const amount = Number(line.baseAmount ?? line.amount ?? 0);
+          add('lease', line.baseLabel || line.label, monthOf(line.date), covered ? 0 : amount, Number(line.baseQuantity || 0), '回・数量', Number(line.baseUnitPrice || 0), covered ? '照合済み・確定請求額は別表示' : '日報由来の概算', covered ? amount : undefined);
+        }
+        for (const entry of leaseApplication.acceptedHistory) {
+          const start = monthOf(entry.startDate), end = monthOf(entry.endDate);
+          const labels = Array.from(new Set<string>((entry.matchingLines || []).map((line: any) => String(line.baseLabel || line.label))));
+          const note = `確定請求額：${entry.startDate} ～ ${entry.endDate}${labels.length > 1 ? '（機械別の確定額不明）' : ''}`;
+          add('lease', labels.length === 1 ? labels[0] : `${entry.company}／確定請求書（一括）`, start === end ? start : unknownMonth, Number(entry.invoiceAmount || 0), undefined, undefined, undefined, note);
+        }
+        // Vehicle/equipment and other invoice line deltas use the same rule as calculateCosts.
+        const categoryMap: Record<string,string> = {vehicle:'vehicle',ownMachine:'ownMachine',etc:'road',parking:'road',other:'other',fuel:'fuel',regular:'fuel'};
+        for (const [source, category] of Object.entries(categoryMap)) {
+          if (hasUnoke && category === 'fuel') continue;
+          for (const line of getExpenseInvoiceLines(modalLocation, source)) {
+            if (!line.hasOverride) continue;
+            const delta = Number(line.amount || 0) - Number(line.baseAmount || 0);
+            if (!delta) continue;
+            const name = source === 'vehicle' || source === 'ownMachine' ? String(line.baseLabel || line.label).replace(/^自社(?:車両|重機)：/, '') : `${line.label}（照合調整）`;
+            add(category, name, monthOf(line.date), delta, undefined, undefined, undefined, '請求書明細調整');
+          }
+        }
+        for (const [siteName, site] of Object.entries(modalData.aggregatedDisposalBreakdown || {}) as [string, any][]) {
+          for (const [ym, month] of Object.entries(site.months || {}) as [string, any][]) {
+            for (const day of Object.values(month.days || {}) as any[]) for (const row of day.rows || []) {
+              add('disposal', `${siteName}／${row.item}`, ym, row.confirmedTotal, Number(row.quantity || 0), row.unit, Number(row.unitPrice || 0), hasValue(row.invoiceOverride) ? '確定金額' : undefined);
+            }
+          }
+        }
+        if (hasUnoke) {
+          for (const [ym, amount] of Object.entries(siteOverride.unokeMonthly || {})) if (hasValue(amount)) add('fuel', '宇野気石油・月別請求額', /^\d{4}-\d{2}$/.test(ym) ? ym : unknownMonth, Number(amount), undefined, undefined, undefined, '現行原価に反映');
+          if (hasValue(siteOverride.unokeTotal)) add('fuel', '宇野気石油・旧一括請求額', unknownMonth, Number(siteOverride.unokeTotal));
+        } else {
+          for (const [ym, row] of Object.entries(modalData.monthlyFuelBreakdown || {}) as [string, any][]) add('fuel', '軽油', ym, row.total, row.liters, 'L', row.unitPrice);
+        }
+        for (const row of modalData.customExtraExpenseList || []) add('other', row.label || '管理側追加経費', unknownMonth, Number(row.amount || 0), undefined, undefined, undefined, '月未登録');
+        for (const [ym, month] of Object.entries(getLocationMonthlyScrapData(modalLocation)) as [string, any][]) {
+          for (const [vendor, site] of Object.entries(month.sites || {}) as [string, any][]) {
+            for (const row of site.rows || []) add('scrap', `${vendor}／${row.item}`, ym, hasValue(site.statementOverride) ? 0 : row.saleAmount, row.quantity, row.unit, undefined, hasValue(site.statementOverride) ? '仕切り書合計は別表示' : undefined);
+            if (hasValue(site.statementOverride)) add('scrap', `${vendor}／仕切り書合計`, ym, Number(site.statementTotal || 0));
+          }
+        }
+        if (hasValue(scrapOverrides[modalLocation]?.total)) {
+          for (const row of detailLines) if (row.category === 'scrap') { row.reference = row.amount; row.amount = 0; row.note = '現場一括上書き前の参考額'; }
+          add('scrap', '現場一括売却額', unknownMonth, Number(modalData.scrapTotal || 0));
+        }
+        // Reconcile display to authoritative totals, without inventing item/month allocations.
+        const sumLines = (rows: ViewerLine[]) => rows.reduce((sum, row) => sum + row.amount, 0);
+        const reconcile = (category: string, total: number) => {
+          const diff = Number(total || 0) - sumLines(detailLines.filter(row => row.category === category));
+          if (Math.abs(diff) > 0.000001) add(category, '一括調整・明細未特定額', unknownMonth, diff, undefined, undefined, undefined, '既存原価との差額・月や品目に配分しない');
         };
-
-        const ownMachineDetails = aggregateNameCounts('ownMachines');
-        const vehicleDetails = aggregateNameCounts('vehicles');
-
-        const leaseDetails = getLeaseDetailEntries(modalLocation);
-        const leaseSimpleDetails = [
-          ...(leaseDetails.ishikawa || []).map((x: any) => ({ ...x, group: '石川県リース' })),
-          ...(leaseDetails.mok || []).map((x: any) => ({ ...x, group: '南大阪建機' }))
-        ];
-
-        const roadDetails = (modalData.reportsWithIndex || [])
-          .map((r: any) => ({
-            date: r.date || '',
-            etc: Number(r.etcPrice || 0),
-            parking: Number(r.parkingPrice || 0)
-          }))
-          .filter((x: any) => x.etc !== 0 || x.parking !== 0);
-
-        const otherDailyDetails = (modalData.reportsWithIndex || [])
-          .flatMap((r: any) => readMiscExpenses(r).map(row => ({date: r.date || '', label: miscLabel(row) + (row.price === '' ? '（金額未入力）' : ''), amount: miscAmount(row)})));
-
-        const renderExpenseDetails = (key: string) => {
-          if (key === 'labor') {
-            const rows = Array.isArray(modalData.workerAttendance) ? modalData.workerAttendance : [];
-            return rows.length > 0 ? (
-              <div className="space-y-2">
-                {rows.map((row: any) => (
-                  <div key={row.name} className="flex items-center justify-between gap-3 rounded-xl bg-white border border-slate-200 px-4 py-3.5">
-                    <span className="text-[16px] text-slate-700">{row.name}</span>
-                    <span className="text-[16px] font-medium text-slate-950">{row.days}日</span>
-                  </div>
-                ))}
-                <div className="text-[14px] text-slate-500">
-                  ※ 個人ごとの単価は表示していません。
-                </div>
-              </div>
-            ) : <div className="text-[15px] text-slate-500">人件費の明細はありません。</div>;
-          }
-
-          if (key === 'subcontractor') {
-            const rows = Array.isArray(modalData.subcontractorBreakdown) ? modalData.subcontractorBreakdown : [];
-            const custom = Array.isArray(customSubcontractors[modalLocation]) ? customSubcontractors[modalLocation] : [];
-            return (rows.length > 0 || custom.length > 0) ? (
-              <div className="space-y-2">
-                {rows.map((row: any) => (
-                  <div key={row.key} className="rounded-xl bg-white border border-slate-200 px-4 py-3.5">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="text-[16px] font-medium text-slate-800 break-words">{row.company}</div>
-                        <div className="text-[14px] text-slate-500 mt-0.5 break-words">{row.task}</div>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <div className="text-[16px] font-medium text-slate-950">{wholeYen(row.confirmedTotal)}</div>
-                        <div className="text-[13px] text-slate-500 mt-0.5">延べ {row.count}人</div>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-                {custom.map((row: any, idx: number) => (
-                  <div key={`custom_${idx}`} className="rounded-xl bg-white border border-slate-200 px-4 py-3.5">
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <div className="text-[16px] font-medium text-slate-800">{row.company}</div>
-                        <div className="text-[14px] text-slate-500 mt-0.5">{row.task || '一括請負'}</div>
-                      </div>
-                      <div className="text-[16px] font-medium text-slate-950">{wholeYen(row.price)}</div>
-                    </div>
-                  </div>
-                ))}
-                <div className="text-[14px] text-slate-500">※ 外注単価は表示していません。</div>
-              </div>
-            ) : <div className="text-[15px] text-slate-500">外注費の明細はありません。</div>;
-          }
-
-          if (key === 'lease') {
-            return leaseSimpleDetails.length > 0 ? (
-              <div className="space-y-2">
-                {leaseSimpleDetails.map((row: any) => (
-                  <div key={`${row.group}_${row.key}`} className="flex items-start justify-between gap-3 rounded-xl bg-white border border-slate-200 px-4 py-3.5">
-                    <div className="min-w-0">
-                      <div className="text-[16px] text-slate-800 break-words">{row.label}</div>
-                      <div className="text-[13px] text-slate-500 mt-0.5">{row.group}</div>
-                    </div>
-                    <span className="text-[15px] font-medium text-slate-950 shrink-0">{row.count}回</span>
-                  </div>
-                ))}
-                <div className="text-[14px] text-slate-500">※ リース単価は表示していません。</div>
-              </div>
-            ) : <div className="text-[15px] text-slate-500">リースの明細はありません。</div>;
-          }
-
-          if (key === 'ownMachine' || key === 'vehicle') {
-            const rows = key === 'ownMachine' ? ownMachineDetails : vehicleDetails;
-            const unit = key === 'ownMachine' ? '台日' : '台日';
-            return rows.length > 0 ? (
-              <div className="space-y-2">
-                {rows.map((row: any) => (
-                  <div key={row.name} className="flex items-center justify-between gap-3 rounded-xl bg-white border border-slate-200 px-4 py-3.5">
-                    <span className="text-[16px] text-slate-800 break-words">{row.name}</span>
-                    <span className="text-[16px] font-medium text-slate-950 shrink-0">{row.count}{unit}</span>
-                  </div>
-                ))}
-                <div className="text-[14px] text-slate-500">※ 単価は表示していません。</div>
-              </div>
-            ) : <div className="text-[15px] text-slate-500">明細はありません。</div>;
-          }
-
-          if (key === 'disposal') {
-            const sites = Object.entries(modalData.aggregatedDisposalBreakdown || {});
-
-            return sites.length > 0 ? (
-              <div className="space-y-3">
-                {sites.map(([siteName, siteData]: any) => {
-                  const itemSummary: any = {};
-
-                  Object.entries(siteData.months || {}).forEach(([ym, monthData]: any) => {
-                    Object.values(monthData.days || {}).forEach((dayData: any) => {
-                      (dayData.rows || []).forEach((row: any) => {
-                        if (!itemSummary[row.item]) {
-                          itemSummary[row.item] = {
-                            quantity: 0,
-                            unit: row.unit,
-                            confirmedTotal: 0
-                          };
-                        }
-
-                        itemSummary[row.item].quantity += Number(row.quantity || 0);
-                        itemSummary[row.item].confirmedTotal += Number(row.confirmedTotal || 0);
-                      });
-                    });
-                  });
-
-                  return (
-                    <div key={siteName} className="rounded-xl bg-white border border-slate-200 overflow-hidden">
-                      <div className="flex items-center justify-between gap-3 px-4 py-3.5 bg-slate-50">
-                        <span className="text-[16px] font-medium text-slate-800 break-words">{siteName}</span>
-                        <span className="text-[16px] font-medium text-slate-950 shrink-0">
-                          {wholeYen(siteData.confirmedTotal)}
-                        </span>
-                      </div>
-
-                      <div className="divide-y divide-slate-100">
-                        {Object.entries(itemSummary).map(([itemName, itemData]: any) => (
-                          <div key={itemName} className="flex items-center justify-between gap-3 px-4 py-3.5">
-                            <div className="min-w-0">
-                              <div className="text-[15px] text-slate-700 break-words">{itemName}</div>
-                              <div className="text-[13px] text-slate-500 mt-0.5">
-                                {Number(itemData.quantity || 0).toLocaleString('ja-JP')} {itemData.unit}
-                              </div>
-                            </div>
-
-                            <div className="text-[15px] font-medium text-slate-950 shrink-0">
-                              {wholeYen(itemData.confirmedTotal)}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="text-[15px] text-slate-500">処分費の明細はありません。</div>
-            );
-          }
-
-          if (key === 'fuel') {
-            const rows = Object.entries(modalData.monthlyFuelBreakdown || {});
-            return rows.length > 0 ? (
-              <div className="space-y-2">
-                {rows.map(([ym, row]: any) => (
-                  <div key={ym} className="rounded-xl bg-white border border-slate-200 px-4 py-3.5">
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <div className="text-[16px] text-slate-800">{ym}</div>
-                        <div className="text-[13px] text-slate-500 mt-0.5">{Number(row.liters || 0).toLocaleString('ja-JP')} L</div>
-                      </div>
-                      <div className="text-[16px] font-medium text-slate-950">{wholeYen(row.total)}</div>
-                    </div>
-                  </div>
-                ))}
-                {Number(modalData.regularCost || 0) !== 0 && (
-                  <div className="flex items-center justify-between gap-3 rounded-xl bg-white border border-slate-200 px-4 py-3.5">
-                    <span className="text-[16px] text-slate-700">レギュラー等</span>
-                    <span className="text-[16px] font-medium text-slate-950">{wholeYen(modalData.regularCost)}</span>
-                  </div>
-                )}
-                <div className="text-[14px] text-slate-500">※ 燃料単価は表示していません。</div>
-              </div>
-            ) : <div className="text-[15px] text-slate-500">燃料費の明細はありません。</div>;
-          }
-
-          if (key === 'road') {
-            return roadDetails.length > 0 ? (
-              <div className="space-y-2">
-                {roadDetails.map((row: any, idx: number) => (
-                  <div key={`${row.date}_${idx}`} className="rounded-xl bg-white border border-slate-200 px-4 py-3.5">
-                    <div className="text-[14px] text-slate-500">{row.date || '日付不明'}</div>
-                    <div className="mt-1 space-y-1">
-                      {row.etc !== 0 && (
-                        <div className="flex justify-between gap-3 text-[15px]">
-                          <span className="text-slate-600">ETC</span>
-                          <span className="font-medium text-slate-950">{wholeYen(row.etc)}</span>
-                        </div>
-                      )}
-                      {row.parking !== 0 && (
-                        <div className="flex justify-between gap-3 text-[15px]">
-                          <span className="text-slate-600">駐車場</span>
-                          <span className="font-medium text-slate-950">{wholeYen(row.parking)}</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : <div className="text-[15px] text-slate-500">ETC・駐車場の明細はありません。</div>;
-          }
-
-          if (key === 'other') {
-            const customRows = Array.isArray(modalData.customExtraExpenseList) ? modalData.customExtraExpenseList : [];
-            return (otherDailyDetails.length > 0 || customRows.length > 0) ? (
-              <div className="space-y-2">
-                {otherDailyDetails.map((row: any, idx: number) => (
-                  <div key={`${row.date}_${row.label}_${idx}`} className="rounded-xl bg-white border border-slate-200 px-4 py-3.5">
-                    <div className="text-[13px] text-slate-500">{row.date || '日付不明'}</div>
-                    <div className="mt-1 flex items-center justify-between gap-3">
-                      <span className="text-[15px] text-slate-700 break-words">{row.label}</span>
-                      <span className="text-[15px] font-medium text-slate-950 shrink-0">{wholeYen(row.amount)}</span>
-                    </div>
-                  </div>
-                ))}
-                {customRows.map((row: any) => (
-                  <div key={row.id} className="rounded-xl bg-white border border-slate-200 px-4 py-3.5">
-                    <div className="text-[13px] text-slate-500">管理側追加経費</div>
-                    <div className="mt-1 flex items-center justify-between gap-3">
-                      <span className="text-[15px] text-slate-700 break-words">{row.label || 'その他経費'}</span>
-                      <span className="text-[15px] font-medium text-slate-950 shrink-0">{wholeYen(row.amount)}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : <div className="text-[15px] text-slate-500">その他経費の明細はありません。</div>;
-          }
-
-          return null;
+        expenseRows.forEach(row => reconcile(row.key, Number(row.value || 0)));
+        reconcile('scrap', modalData.scrapTotal);
+        const overallDiff = Number(modalData.total || 0) - expenseRows.reduce((sum, row) => sum + Number(row.value || 0), 0);
+        if (Math.abs(overallDiff) > 0.000001) {
+          expenseRows.push({ key: 'adjustment', label: 'その他原価調整', icon: '📋', value: overallDiff });
+          add('adjustment', '総額との差額', unknownMonth, overallDiff);
+        }
+        const monthLabel = (ym: string) => /^\d{4}-\d{2}$/.test(ym) ? `${ym.slice(0,4)}年${Number(ym.slice(5))}月` : ym;
+        const sortedMonths = (rows: ViewerLine[]) => Array.from(new Set(rows.map(row => row.month))).sort((a,b) => a === unknownMonth ? 1 : b === unknownMonth ? -1 : b.localeCompare(a));
+        const quantityText = (rows: ViewerLine[]) => Array.from(new Set(rows.filter(r => r.unit).map(r => r.unit!))).map(unit => `${rows.filter(r => r.unit === unit).reduce((sum,r) => sum + Number(r.quantity || 0),0).toLocaleString('ja-JP')}${unit}`).join(' / ');
+        const rateText = (rows: ViewerLine[]) => {
+          const rates = Array.from(new Set(rows.filter(r => r.price !== undefined).map(r => r.price!))).sort((a,b) => a-b);
+          return rates.length === 0 ? '' : rates.length === 1 ? wholeYen(rates[0]) : `${wholeYen(rates[0])} ～ ${wholeYen(rates[rates.length-1])}（複数単価）`;
         };
+        const renderExpenseDetails = (category: string) => {
+          const rows = detailLines.filter(row => row.category === category && (row.amount !== 0 || row.quantity !== undefined || row.note));
+          const groups = Array.from(new Set(rows.map(row => row.name))).map(name => ({name, rows: rows.filter(row => row.name === name)}));
+          return groups.length ? <div className="space-y-2">{groups.map(group => {
+            const total = sumLines(group.rows);
+            const reference = group.rows.reduce((sum,row) => sum + Number(row.reference || 0),0);
+            const hasReference = group.rows.some(row => row.reference !== undefined);
+            const notes = Array.from(new Set(group.rows.map(row => row.note).filter(Boolean)));
+            const onlyReference = group.rows.every(row => row.reference !== undefined || row.note === '使用量のみ・請求額は別表示' || row.note === '単価不明' || row.note === '保存単価不明');
+            return <div key={group.name} className="rounded-xl bg-white border border-slate-200 p-3 space-y-2">
+              <div className="text-[16px] font-medium text-slate-800 break-words">{group.name}</div>
+              <div className="flex items-center justify-between gap-2"><span className="text-sm text-slate-500">原価反映額</span><span className="text-lg font-semibold text-slate-950">{onlyReference ? '個別金額不明' : wholeYen(total)}</span></div>
+              {quantityText(group.rows) && <div className="flex justify-between gap-2 text-sm"><span className="text-slate-500">使用・数量</span><span>{quantityText(group.rows)}</span></div>}
+              {category === 'labor' && group.rows.some(row => row.overtime !== undefined) && <div className="flex justify-between gap-2 text-sm"><span className="text-slate-500">残業時間</span><span>{group.rows.reduce((sum,row) => sum + Number(row.overtime || 0),0)}時間</span></div>}
+              {rateText(group.rows) && <div className="flex justify-between gap-2 text-sm"><span className="text-slate-500">登録単価</span><span className="text-right">{rateText(group.rows)}</span></div>}
+              {hasReference && !onlyReference && <div className="text-xs text-slate-500">一括請求分を除く、特定できた金額です。</div>}
+              {hasReference && <div className="text-sm text-slate-600">照合前等の参考額：{wholeYen(reference)}（合計に加算しない）</div>}
+              {notes.map(note => <div key={note} className="text-xs text-slate-500 break-words">{note}</div>)}
+              <details className="border-t border-slate-100 pt-2"><summary className="cursor-pointer text-sm font-medium text-blue-700 py-2">月別の金額・使用状況を見る</summary>
+                {sortedMonths(group.rows).map(ym => { const lines = group.rows.filter(row => row.month === ym); const ref = lines.reduce((sum,row) => sum + Number(row.reference || 0),0); return <div key={ym} className="border-t border-slate-100 py-2 text-sm"><div className="flex justify-between gap-2"><span>{monthLabel(ym)}</span><span className="font-medium">{lines.every(row => row.reference !== undefined || row.note === '使用量のみ・請求額は別表示' || row.note === '単価不明' || row.note === '保存単価不明') ? '個別金額不明' : wholeYen(sumLines(lines))}</span></div><div className="text-xs text-slate-500">{quantityText(lines)} {rateText(lines)}{lines.some(row => row.reference !== undefined) ? ` ／参考 ${wholeYen(ref)}` : ''}</div></div>; })}
+              </details>
+            </div>;
+          })}</div> : <div className="text-sm text-slate-500">明細はありません。</div>;
+        };
+        const monthlyExpenseLines = detailLines.filter(row => row.category !== 'scrap');
+        const monthlyMonths = sortedMonths(monthlyExpenseLines);
+        const monthlyMax = Math.max(1, ...monthlyMonths.filter(ym => ym !== unknownMonth).map(ym => Math.abs(sumLines(monthlyExpenseLines.filter(row => row.month === ym)))));
 
         return (
           <div
@@ -15608,7 +15525,7 @@ export default function AdminPage() {
                   <div className="px-4 py-4 border-b border-slate-100">
                     <h3 className="text-[22px] font-semibold text-slate-950">経費の内訳</h3>
                     <p className="mt-0.5 text-[14px] text-slate-500">
-                      単価は表示せず、現在の合計金額だけ表示しています
+                      項目をタップすると、単価・使用数量・金額・月別内訳を確認できます
                     </p>
                   </div>
 
@@ -15662,6 +15579,24 @@ export default function AdminPage() {
                       {wholeYen(modalData.total)}
                     </span>
                   </div>
+                </section>
+
+                {/* 月別経費：既存原価を日報日・請求期間で集計。特定不能額は別枠。 */}
+                <section className="rounded-[22px] bg-white border border-slate-200 shadow-sm overflow-hidden">
+                  <div className="p-4 border-b border-slate-100"><h3 className="text-[22px] font-semibold text-slate-950">月別経費</h3><p className="text-sm text-slate-500 mt-1">暦月（1日～末日）。月をまたぐ一括請求や日付のない調整は別枠に表示します。</p></div>
+                  {monthlyMonths.map(ym => {
+                    const rows = monthlyExpenseLines.filter(row => row.month === ym);
+                    const total = sumLines(rows);
+                    if (ym === unknownMonth && Math.abs(total) < 0.000001 && !rows.some(row => row.amount)) return null;
+                    return <details key={ym} className="border-b border-slate-100 p-4">
+                      <summary className="cursor-pointer text-slate-800"><span className="inline-flex w-[94%] justify-between gap-2 align-middle"><span className="font-medium">{monthLabel(ym)}</span><span className="font-semibold shrink-0">{wholeYen(total)}</span></span>{ym !== unknownMonth && <div className="mt-2 h-2 bg-slate-100 rounded-full overflow-hidden"><div className={`h-full rounded-full ${total < 0 ? 'bg-rose-500' : 'bg-slate-500'}`} style={{width: `${Math.min(100,Math.abs(total)/monthlyMax*100)}%`}} /></div>}</summary>
+                      <div className="mt-3 rounded-xl bg-slate-50 p-3 space-y-2">{expenseRows.map(category => <div key={category.key} className="flex justify-between gap-2 text-sm"><span>{category.label}</span><span>{wholeYen(sumLines(rows.filter(row => row.category === category.key)))}</span></div>)}</div>
+                    </details>;
+                  })}
+                  <div className="flex justify-between gap-3 bg-slate-900 text-white p-4"><span>経費累計（調整額を含む）</span><strong>{wholeYen(modalData.total)}</strong></div>
+                </section>
+                <section className="rounded-[22px] bg-white border border-slate-200 shadow-sm p-4">
+                  <details><summary className="cursor-pointer font-semibold text-lg"><span className="inline-flex w-[94%] justify-between gap-2"><span>スクラップ売却明細</span><span>{wholeYen(modalData.scrapTotal)}</span></span></summary><div className="mt-3">{renderExpenseDetails('scrap')}</div></details>
                 </section>
 
                 {/* 必要な詳細だけ */}
