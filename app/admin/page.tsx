@@ -704,6 +704,7 @@ export default function AdminPage() {
   const [viewerAttendancePickerMonth, setViewerAttendancePickerMonth] = useState(() => getCurrentYearMonth());
   // 社長モード詳細分析：経費内訳の開閉
   const [viewerExpenseDetailKey, setViewerExpenseDetailKey] = useState<string | null>(null);
+  const [viewerDisposalGrouping, setViewerDisposalGrouping] = useState<'month' | 'site' | 'item'>('month');
 
   // 社長モード専用・簡易工程表（試験版）
   // ※ この試験版はSupabaseへ保存しません。画面を再読み込みするとリセットされます。
@@ -15196,7 +15197,7 @@ export default function AdminPage() {
         ];
 
         // Read-only presentation ledger. Reuse the existing cost totals; do not change accounting or saved reports.
-        type ViewerLine = { category: string; name: string; month: string; amount: number; quantity?: number; unit?: string; price?: number; note?: string; reference?: number; overtime?: number; estimate?: number; status?: 'confirmed' | 'estimate' | 'covered' | 'adjustment'; missing?: boolean };
+        type ViewerLine = { disposalSite?: string; disposalItem?: string; category: string; name: string; month: string; amount: number; quantity?: number; unit?: string; price?: number; note?: string; reference?: number; overtime?: number; estimate?: number; status?: 'confirmed' | 'estimate' | 'covered' | 'adjustment'; missing?: boolean };
         const detailLines: ViewerLine[] = [];
         const unknownMonth = '月別に特定できない金額';
         const monthOf = (date: string) => {
@@ -15310,7 +15311,7 @@ export default function AdminPage() {
           for (const [ym, month] of Object.entries(site.months || {}) as [string, any][]) {
             for (const day of Object.values(month.days || {}) as any[]) for (const row of day.rows || []) {
               add('disposal', `${siteName}／${row.item}`, ym, row.confirmedTotal, Number(row.quantity || 0), row.unit, Number(row.unitPrice || 0), hasValue(row.invoiceOverride) ? '確定金額' : undefined);
-              mark({estimate:Number(row.reportTotal || 0), status:hasValue(row.invoiceOverride) ? 'confirmed' : 'estimate', missing:!row.priceKnown});
+              mark({disposalSite:siteName, disposalItem:String(row.item || '品目未入力'), estimate:Number(row.reportTotal || 0), status:hasValue(row.invoiceOverride) ? 'confirmed' : 'estimate', missing:!row.priceKnown});
             }
           }
         }
@@ -15359,43 +15360,14 @@ export default function AdminPage() {
           const rates = Array.from(new Set(rows.filter(r => r.price !== undefined).map(r => r.price!))).sort((a,b) => a-b);
           return rates.length === 0 ? '' : rates.length === 1 ? wholeYen(rates[0]) : `${wholeYen(rates[0])} ～ ${wholeYen(rates[rates.length-1])}（複数単価）`;
         };
-        const comparisonCategories = new Set(['subcontractor','lease','disposal','fuel','scrap','vehicle','ownMachine','road','other']);
-        const estimateTotals: Record<string, number | undefined> = {
-          subcontractor: modalData.reportEstimateSubWithCustom, lease: leaseApplication.lines.reduce((sum:number,line:any)=>sum+Number(line.baseAmount ?? line.amount ?? 0),0),
-          disposal: modalData.reportEstimateDisposal, fuel: Number(modalData.reportEstimateFuel || 0) + Number(modalData.reportEstimateRegular || 0),
-          vehicle: modalData.reportEstimateVehicle, ownMachine: modalData.reportEstimateOwnMachine,
-          road: Number(modalData.reportEstimateEtc || 0) + Number(modalData.reportEstimateParking || 0), other: modalData.reportEstimateOther,
-        };
         const missingPrice = (r: ViewerLine) => !!r.missing || ['単価不明','保存単価不明','金額未入力','使用量のみ・請求額は別表示'].includes(r.note || '');
-        const meaningfulEstimate = (r: ViewerLine) => r.estimate !== undefined && !missingPrice(r);
-        const estimateOf = (rows: ViewerLine[]) => rows.filter(meaningfulEstimate).reduce((sum,r)=>sum+Number(r.estimate),0);
         const amountRow = (label: string, value: ReactNode, bold = false) => <div className="flex items-start justify-between gap-2 text-sm"><span className="text-slate-600">{label}</span><span className={`text-right break-words ${bold ? 'font-semibold text-slate-950' : 'text-slate-800'}`}>{value}</span></div>;
-        const renderComparison = (category: string, rows: ViewerLine[], full = false) => {
-          const total = sumLines(rows);
-          const confirmed = sumLines(rows.filter(r=>r.status==='confirmed'));
-          const pending = sumLines(rows.filter(r=>r.status==='estimate'));
-          const residual = total - confirmed - pending;
-          const known = rows.some(meaningfulEstimate);
-          const estimate = full && estimateTotals[category] !== undefined ? Number(estimateTotals[category]) : known ? estimateOf(rows) : undefined;
-          const incomplete = rows.some(missingPrice) || rows.some(r=>r.status==='covered' && r.estimate===undefined);
-          const hasConfirmed = rows.some(r=>r.status==='confirmed');
-          const hasPending = rows.some(r=>r.status==='estimate');
-          const manual = rows.some(r=>r.status==='adjustment') || Math.abs(residual)>0.000001;
-          return <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
-            <div className="text-xs text-slate-500">{category==='scrap'?'現在の売却反映額':'現在の原価反映額'}</div>
-            <div className="text-xl font-semibold text-slate-950 tabular-nums">{wholeYen(total)}</div>
-            {hasConfirmed && amountRow(category==='scrap'?'確定売却額':'確定請求額', wholeYen(confirmed))}
-            {hasPending && amountRow(manual?'未照合の明細概算（調整前）':'未確定の概算反映額', rows.filter(r=>r.status==='estimate').every(missingPrice) ? '算出不可' : wholeYen(pending))}
-            {manual && amountRow('その他反映額・調整額', wholeYen(residual))}
-            {estimate!==undefined && <div className="border-t border-slate-100 pt-2 space-y-1">
-              {amountRow(full?'日報等の概算額（比較用）':'確認できる明細概算額', incomplete && !known && estimate===0 ? '算出不可' : wholeYen(estimate))}
-              {full && !incomplete && amountRow('原価反映額との差', <span className={total>estimate?'text-rose-700':''}>{total-estimate>0?'+':''}{wholeYen(total-estimate)}</span>)}
-            </div>}
-            {incomplete && <div className="text-xs text-amber-800">単価・金額が未登録または特定できない明細を含みます。{category==='lease'?'登録値0円も未設定の可能性があるため要確認とします。':''} 概算は確認できる範囲です。</div>}
-            {rows.some(r=>r.status==='covered') && <div className="text-xs text-slate-500">一括請求等の個別概算は比較用です。原価へ二重加算しません。</div>}
-            {manual && <div className="text-xs text-slate-500">調整額は請求確定額と断定せず、原価に反映されている金額として表示します。</div>}
-            {!full && rows.some(r=>r.status==='covered') && <div className="text-xs text-slate-500">複数月の一括請求は「月別に特定できない金額」に含まれる場合があります。</div>}
-          </div>;
+        const pendingSummary = (rows: ViewerLine[]) => {
+          const pending = rows.filter(r => r.status === 'estimate');
+          if (!pending.length) return null;
+          const known = pending.filter(r => !missingPrice(r));
+          const hasAdjustments = rows.some(r => r.status === 'adjustment' || r.name.includes('明細未特定額'));
+          return <div className="text-xs text-slate-600 mt-1">{hasAdjustments ? '日報由来の概算額（調整前・未確定）' : 'うち日報由来の概算額（未確定）'}：{known.length ? wholeYen(sumLines(known)) : '算出不可'}{pending.some(missingPrice) && '（未設定分あり）'}</div>;
         };
         const historyKeys: Record<string,string[]> = {fuel:['fuel','regular'],vehicle:['vehicle'],ownMachine:['ownMachine'],road:['etc','parking'],other:['other']};
         const renderInvoiceRecords = (category: string, ym?: string) => {
@@ -15406,37 +15378,55 @@ export default function AdminPage() {
           const labels: Record<string,string> = {fuel:'軽油',regular:'レギュラー',vehicle:'車両',ownMachine:'自社重機',etc:'ETC',parking:'駐車場',other:'雑費'};
           return <details className="rounded-xl border border-slate-200 bg-white p-3"><summary className="cursor-pointer text-sm font-semibold text-blue-700">請求書照合の記録を見る（{entries.length}件）</summary><div className="mt-2 text-xs text-slate-600">最新記録：{wholeYen(Number(entries[0].invoiceAmount))}（{entries[0].startDate} ～ {entries[0].endDate}）</div><p className="mt-2 text-xs text-slate-600">記録された請求額です。現在の原価に直接置き換わるとは限らないため、合計には加えません。</p>{entries.map((h:any,i:number)=><div key={`${h.source}-${h.id||i}`} className="mt-2 border-t border-slate-100 pt-2 space-y-1"><div className="text-xs text-slate-600">{labels[h.source]||h.source}　{h.startDate} ～ {h.endDate}</div>{amountRow('請求書記録額',wholeYen(Number(h.invoiceAmount)),true)}{hasValue(h.systemAmount) && amountRow('照合時の計算額',wholeYen(Number(h.systemAmount)))}{hasValue(h.systemAmount) && amountRow('照合時の差額',wholeYen(Number(h.invoiceAmount)-Number(h.systemAmount)))}</div>)}</details>;
         };
-        const renderExpenseDetails = (category: string) => {
-          const rows = detailLines.filter(row => row.category === category && (row.amount !== 0 || row.quantity !== undefined || row.note || row.status));
-          const groups = Array.from(new Set(rows.map(row => row.name))).map(name => ({name, rows: rows.filter(row => row.name === name)}));
-          const renderItemMoney = (lines: ViewerLine[]) => {
-            const covered = lines.some(r=>r.status==='covered');
-            const incomplete = lines.some(missingPrice);
-            const estimateKnown = lines.some(meaningfulEstimate);
-            const confirmed = lines.filter(r=>r.status==='confirmed');
-            const reflected = lines.filter(r=>r.status!=='covered' && (r.status==='confirmed' || !missingPrice(r)));
-            return <div className="space-y-1">
-              {confirmed.length>0 && amountRow(confirmed.some(r=>r.name.includes('一括')||r.name.includes('合計')||r.name.includes('請求額'))?'確定請求・売却額':'個別確定額',wholeYen(sumLines(confirmed)),true)}
-              {reflected.some(r=>r.status!=='confirmed') && amountRow(covered?'個別計上額（特定分のみ）':lines.every(r=>r.status==='estimate')?'概算額':comparisonCategories.has(category)?'明細計上額':'原価反映額',wholeYen(sumLines(reflected.filter(r=>r.status!=='confirmed'))),true)}
-              {estimateKnown && (covered || confirmed.length>0 || !reflected.length || Math.abs(estimateOf(lines)-sumLines(reflected))>0.000001) && amountRow(category==='scrap'?'登録済み参考額':'概算額（比較用）',wholeYen(estimateOf(lines)),true)}
-              {covered && <div className="text-xs text-slate-500">個別確定額なし・一括請求額は別表示</div>}
-              {incomplete && <div className="text-xs text-amber-800">{estimateKnown?'一部の単価・金額不明':'単価・金額未登録または不明（算出不可）'}</div>}
+        // Month first; item details remain collapsed until requested. No accounting changes.
+        const renderItems = (category: string, rows: ViewerLine[], grouping: string = 'month') => {
+          const grouped = new Map<string, ViewerLine[]>();
+          for (const r of rows) {
+            if (!r.amount && r.quantity === undefined && !r.note && !r.status) continue;
+            const name = grouping === 'site' && r.disposalItem ? r.disposalItem : grouping === 'item' && r.disposalSite ? r.disposalSite : r.name;
+            const key = JSON.stringify([name,r.unit || '',r.status || '',r.price ?? null,missingPrice(r),r.note === '請求書明細調整']);
+            const group = grouped.get(key) || []; group.push(r); grouped.set(key,group);
+          }
+          return Array.from(grouped.entries()).map(([key, lines]) => {
+            const r = lines[0]; const name = JSON.parse(key)[0];
+            const unknown = lines.some(missingPrice);
+            const quantity = quantityText(lines).replace('回・数量','回・数量');
+            const rates = rateText(lines.filter(l=>!missingPrice(l)));
+            const hasEstimate = lines.some(l=>l.estimate !== undefined && !missingPrice(l));
+            const estimate = lines.filter(l=>l.estimate !== undefined && !missingPrice(l)).reduce((n,l)=>n+Number(l.estimate),0);
+            const isCovered = r.status === 'covered';
+            const isConfirmed = r.status === 'confirmed';
+            const isEstimate = r.status === 'estimate' || isCovered;
+            const showPrice = !!rates || (unknown && r.quantity !== undefined && ['lease','disposal','subcontractor','vehicle','ownMachine','labor','fuel'].includes(category));
+            return <div key={key} className="rounded-lg bg-white border border-slate-200 px-3 py-2 space-y-1">
+              <div className="text-sm font-semibold text-slate-800 break-words">{name}</div>
+              {showPrice && amountRow('単価',unknown?'単価未設定':rates)}
+              {quantity && amountRow('使用数量',quantity)}
+              {category==='labor' && lines.some(l=>l.overtime) && amountRow('残業時間',`${lines.reduce((n,l)=>n+Number(l.overtime||0),0)}時間`)}
+              {isConfirmed ? amountRow('確定額',wholeYen(sumLines(lines)),true) : isEstimate ? amountRow('概算額',hasEstimate?wholeYen(estimate):unknown?'算出不可':isCovered?'内訳なし':wholeYen(sumLines(lines)),true) : amountRow(r.status==='adjustment'?'調整額':'金額',unknown && !sumLines(lines)?'算出不可':wholeYen(sumLines(lines)),true)}
+              {isConfirmed && hasEstimate && amountRow('概算額',wholeYen(estimate))}
+              {r.note && (r.status==='confirmed' || r.status==='adjustment') && <div className="text-xs text-slate-500">{r.note.replace('（機械別の確定額不明）','')}</div>}
             </div>;
-          };
+          });
+        };
+        const renderExpenseDetails = (category: string) => {
+          const rows = detailLines.filter(r=>r.category===category && (r.amount!==0 || r.quantity!==undefined || r.note || r.status));
+          const mode = category==='disposal'?viewerDisposalGrouping:'month';
+          const groupOf = (r: ViewerLine) => mode==='site'?r.disposalSite || '処分場未特定額':mode==='item'?r.disposalItem || '品目未特定額':r.month;
+          const groups = mode==='month'?sortedMonths(rows):Array.from(new Set(rows.map(groupOf))).sort((a,b)=>a.localeCompare(b,'ja'));
           return <div className="space-y-2">
-            {comparisonCategories.has(category) && renderComparison(category, detailLines.filter(r=>r.category===category), true)}
+            {category==='disposal' && <div className="grid grid-cols-3 gap-1" aria-label="処分費の分類">{([{key:'month',label:'月別'},{key:'site',label:'処分場別'},{key:'item',label:'品目別'}] as const).map(opt=><button key={opt.key} type="button" aria-pressed={mode===opt.key} onClick={()=>setViewerDisposalGrouping(opt.key)} className={`rounded-lg border py-2 text-sm font-medium ${mode===opt.key?'bg-slate-900 text-white border-slate-900':'bg-white text-slate-700 border-slate-200'}`}>{opt.label}</button>)}</div>}
+            {rows.some(r=>r.status==='covered') && <p className="text-xs text-slate-600">個別明細は概算。一括請求額は別行に表示します。</p>}
+            {groups.map(group=>{
+              const lines=rows.filter(r=>groupOf(r)===group);
+              const unassigned=mode==='month' && group!==unknownMonth && lines.some(r=>r.status==='covered') && rows.some(r=>r.month===unknownMonth && (r.status==='confirmed'||r.status==='adjustment'));
+              return <details key={`${mode}-${group}`} className="rounded-lg bg-white border border-slate-200">
+                <summary className="cursor-pointer px-3 py-3 text-sm text-slate-800"><span className="inline-flex w-[93%] justify-between gap-2 align-middle"><span className="font-medium break-words">{mode==='month'?monthLabel(group):group}</span><span className="font-semibold shrink-0 tabular-nums">{wholeYen(sumLines(lines))}</span></span>{pendingSummary(lines)}{unassigned && <div className="text-xs text-slate-500 mt-1">期間一括請求分は別枠</div>}</summary>
+                <div className="border-t border-slate-100 bg-slate-50 p-2 space-y-2">{renderItems(category,lines,mode)}{mode==='month' && renderInvoiceRecords(category,group)}</div>
+              </details>;
+            })}
+            {!groups.length && <p className="text-sm text-slate-500">明細はありません。</p>}
             {renderInvoiceRecords(category)}
-            {groups.length ? groups.map(group => <div key={group.name} className="rounded-xl bg-white border border-slate-200 p-3 space-y-2">
-              <div className="text-[16px] font-medium text-slate-800 break-words">{group.name}</div>
-              {renderItemMoney(group.rows)}
-              {quantityText(group.rows) && amountRow('使用・数量',quantityText(group.rows))}
-              {category==='labor' && group.rows.some(r=>r.overtime!==undefined) && amountRow('残業時間',`${group.rows.reduce((sum,r)=>sum+Number(r.overtime||0),0)}時間`)}
-              {rateText(group.rows.filter(r=>!missingPrice(r))) && amountRow('登録単価',rateText(group.rows.filter(r=>!missingPrice(r))))}
-              {Array.from(new Set(group.rows.map(r=>r.note).filter(Boolean))).filter(n=>!['確定金額','一括請求対象・個別確定額なし','業者一括請求の対象'].includes(n!)).map(note=><div key={note} className="text-xs text-slate-500">{note}</div>)}
-              <details className="border-t border-slate-100 pt-2"><summary className="cursor-pointer text-sm font-medium text-blue-700 py-2">月別の金額・使用状況を見る</summary>
-                {sortedMonths(group.rows).map(ym=>{const lines=group.rows.filter(r=>r.month===ym); return <div key={ym} className="border-t border-slate-100 py-2 space-y-1"><div className="text-sm font-medium">{monthLabel(ym)}</div><div className="text-xs text-slate-500">{quantityText(lines)} {rateText(lines.filter(r=>!missingPrice(r)))}</div>{renderItemMoney(lines)}</div>;})}
-              </details>
-            </div>) : <div className="text-sm text-slate-500">明細はありません。</div>}
           </div>;
         };
         const monthlyExpenseLines = detailLines.filter(row => row.category !== 'scrap');
@@ -15601,7 +15591,7 @@ export default function AdminPage() {
                   <div className="px-4 py-4 border-b border-slate-100">
                     <h3 className="text-[22px] font-semibold text-slate-950">経費の内訳</h3>
                     <p className="mt-0.5 text-[14px] text-slate-500">
-                      項目をタップすると、単価・使用数量・金額・月別内訳を確認できます
+                      項目をタップして月別の金額を見る
                     </p>
                   </div>
 
@@ -15623,8 +15613,9 @@ export default function AdminPage() {
                             <div className="min-w-0 flex-1">
                               <div className="text-[16px] text-slate-700">{row.label}</div>
                               <div className="text-[13px] text-slate-500 mt-0.5">
-                                タップして詳細を見る
+                                タップして月別を見る
                               </div>
+                              {pendingSummary(detailLines.filter(r=>r.category===row.key))}
                             </div>
 
                             <div className="shrink-0 text-right">
@@ -15659,7 +15650,7 @@ export default function AdminPage() {
 
                 {/* 月別経費：既存原価を日報日・請求期間で集計。特定不能額は別枠。 */}
                 <section className="rounded-[22px] bg-white border border-slate-200 shadow-sm overflow-hidden">
-                  <div className="p-4 border-b border-slate-100"><h3 className="text-[22px] font-semibold text-slate-950">月別経費</h3><p className="text-sm text-slate-500 mt-1">暦月（1日～末日）。月をまたぐ一括請求や日付のない調整は別枠に表示します。</p></div>
+                  <div className="p-4 border-b border-slate-100"><h3 className="text-[22px] font-semibold text-slate-950">月別経費</h3><p className="text-sm text-slate-500 mt-1">1日～末日・期間一括請求は別枠</p></div>
                   {monthlyMonths.map(ym => {
                     const rows = monthlyExpenseLines.filter(row => row.month === ym);
                     const total = sumLines(rows);
@@ -15667,7 +15658,7 @@ export default function AdminPage() {
                     if (ym === unknownMonth && Math.abs(total) < 0.000001 && !rows.some(row => row.amount)) return null;
                     return <details key={ym} className="border-b border-slate-100 p-4">
                       <summary className="cursor-pointer text-slate-800"><span className="inline-flex w-[94%] justify-between gap-2 align-middle"><span className="font-medium">{monthLabel(ym)}</span><span className="font-semibold shrink-0">{wholeYen(total)}</span></span>{hasUnassigned && <div className="text-xs text-amber-800 mt-1">特定できた金額のみ・期間一括請求は別枠</div>}{ym !== unknownMonth && <div className="mt-2 h-2 bg-slate-100 rounded-full overflow-hidden"><div className={`h-full rounded-full ${total < 0 ? 'bg-rose-500' : 'bg-slate-500'}`} style={{width: `${Math.min(100,Math.abs(total)/monthlyMax*100)}%`}} /></div>}</summary>
-                      <div className="mt-3 rounded-xl bg-slate-50 p-3 space-y-2">{expenseRows.map(category => {const categoryRows=rows.filter(row=>row.category===category.key); return <div key={category.key} className="border-b border-slate-200 pb-2 last:border-0"><div className="flex justify-between gap-2 text-sm font-medium"><span>{category.label}</span><span>{wholeYen(sumLines(categoryRows))}</span></div>{comparisonCategories.has(category.key) && categoryRows.some(r=>r.status || missingPrice(r)) && <div className="mt-2"><details><summary className="cursor-pointer text-xs text-blue-700">概算・確定・調整の内訳</summary><div className="mt-2">{renderComparison(category.key,categoryRows)}{renderInvoiceRecords(category.key,ym)}</div></details></div>}</div>;})}</div>
+                      <div className="mt-3 rounded-xl bg-slate-50 p-2 space-y-2">{expenseRows.map(category => {const categoryRows=rows.filter(row=>row.category===category.key); return <details key={category.key} className="rounded-lg border border-slate-200 bg-white p-2"><summary className="cursor-pointer text-sm"><span className="inline-flex w-[92%] justify-between gap-2"><span>{category.label}</span><strong>{wholeYen(sumLines(categoryRows))}</strong></span>{pendingSummary(categoryRows)}</summary><div className="mt-2 space-y-2">{renderItems(category.key,categoryRows)}{renderInvoiceRecords(category.key,ym)}</div></details>;})}</div>
                     </details>;
                   })}
                   <div className="flex justify-between gap-3 bg-slate-900 text-white p-4"><span>経費累計（調整額を含む）</span><strong>{wholeYen(modalData.total)}</strong></div>
