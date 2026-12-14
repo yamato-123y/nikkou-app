@@ -1662,7 +1662,8 @@ export default function AdminPage() {
       }
       const payload = {
         manualAttendanceOverrides: mergeLeafChanges('manualAttendanceOverrides', 2),
-        workerHolidayMoves: mergeLeafChanges('workerHolidayMoves', 2),
+        // 作業員ごとの休日移動は日付マップではなく配列。配列全体を1つの値として保存する。
+        workerHolidayMoves: mergeLeafChanges('workerHolidayMoves', 1),
         paidLeaveOverrides: mergeLeafChanges('paidLeaveOverrides', 2),
         attendanceMemos: mergeLeafChanges('attendanceMemos', 2),
         attendanceWorkerOrder: same(oldOrder, newOrder) ? latestOrder : newOrder,
