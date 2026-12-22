@@ -1920,8 +1920,9 @@ export default function AdminPage() {
           const explicitHolidayWorkHours = Number(actual?.holidayWorkHours || 0);
           const [yy, mm, dd] = date.split('-').map(Number);
           const isSunday = new Date(yy, mm - 1, dd).getDay() === 0;
+          // 日報がない手動出勤（管理・サンセイ）も、実効休日なら休出・法出に含める。
           const isAutoHolidayWork =
-            fraction > 0 && isHoliday;
+            attendanceFraction > 0 && isHoliday;
           const defaultHolidayHours = dayCalendarType === 'trainee' ? 7 : dayCalendarType === 'yamato' ? 8 :
             (Number(workerMaster?.shiftHours || 8) === 7 ? 7 : 8);
           const effectiveHolidayWorkHours =
