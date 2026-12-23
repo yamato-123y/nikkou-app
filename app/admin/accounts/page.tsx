@@ -26,7 +26,8 @@ export default function Accounts(){
   };
   const openEditor=(mode:'create'|'reset')=>{setEditing(mode);setPw('');setRepeat('');setMsg('');};
   const account=data?.accounts.find(x=>x.id===selected);
-  const submitPassword=()=>{if(pw.length<12||pw!==repeat){setMsg('12文字以上で、確認欄と一致するパスワードにしてください。');return;}
+  const passwordMin=(editing==='create'?newRole:account?.role)==='viewer'?8:12;
+  const submitPassword=()=>{if(pw.length<passwordMin||pw.length>128||pw.trim()!==pw||pw!==repeat){setMsg(`${passwordMin}文字以上128文字以下（前後空白なし）で、確認欄と一致するパスワードにしてください。`);return;}
     if(editing==='create'&&newRole==='reporter'&&!newName){setMsg('報告者を選択してください。');return;}
     if(editing==='reset'&&!confirm('パスワードを再設定すると、そのアカウントの既存ログインは全て無効になります。実行しますか？'))return;
     void action(editing==='create'?{action:'create',role:newRole,name:newName,password:pw}:{action:'resetPassword',id:selected,password:pw});
@@ -45,7 +46,7 @@ export default function Accounts(){
       <h3 className="font-bold text-sm">有効な端末</h3>{!account.sessions.length?<p className="text-sm text-slate-500">有効な端末はありません。</p>:account.sessions.map(s=><div className="border rounded-xl p-3 flex flex-wrap justify-between gap-2 items-center" key={s.id}><div className="min-w-0 flex-1"><div className="text-sm break-all">{s.device}</div><div className="text-xs text-slate-500">開始 {fmt(s.created_at)} ／ 期限 {fmt(s.expires_at)}</div></div><button className={btn} disabled={busy} onClick={()=>{if(confirm('この端末をログアウトしますか？'))void action({action:'revokeDevice',id:account.id,sessionId:s.id});}}>解除</button></div>)}</section>}
       {editing&&<section role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"><div className="bg-white rounded-2xl w-full max-w-md p-5 space-y-4"><h2 className="font-bold text-lg">{editing==='create'?'アカウント新規登録':(account?.display_name||'')+' のパスワード再設定'}</h2>
         {editing==='create'&&<><label className="block text-sm">区分<select className="w-full border rounded-lg p-3 mt-1" value={newRole} onChange={e=>setNewRole(e.target.value as any)}><option value="reporter">日報送信</option>{!data.viewerExists&&<option value="viewer">社長モード</option>}</select></label>{newRole==='reporter'&&<label className="block text-sm">報告者<select className="w-full border rounded-lg p-3 mt-1" value={newName} onChange={e=>setNewName(e.target.value)}><option value="">選択してください</option>{data.candidates.map(n=><option key={n}>{n}</option>)}</select></label>}</>}
-        <label className="block text-sm">新しいパスワード（12文字以上）<input className="block border p-3 rounded-lg w-full mt-1" type="password" autoComplete="new-password" value={pw} maxLength={128} onChange={e=>setPw(e.target.value)}/></label>
+        <label className="block text-sm">新しいパスワード（{passwordMin}文字以上）<input className="block border p-3 rounded-lg w-full mt-1" type="password" autoComplete="new-password" value={pw} maxLength={128} onChange={e=>setPw(e.target.value)}/></label>
         <label className="block text-sm">確認用<input className="block border p-3 rounded-lg w-full mt-1" type="password" autoComplete="new-password" value={repeat} maxLength={128} onChange={e=>setRepeat(e.target.value)}/></label>
         <p className="text-xs text-slate-600">既存のパスワードは確認できません。新しいものを本人に安全な方法で伝えてください。</p>{msg&&<p role="alert" className="text-sm text-rose-700">{msg}</p>}
         <div className="flex justify-end gap-2"><button className={btn} disabled={busy} onClick={()=>{setEditing(null);setPw('');setRepeat('');}}>キャンセル</button><button className="bg-blue-700 text-white px-4 py-2 rounded-lg disabled:opacity-50" disabled={busy} onClick={submitPassword}>保存</button></div>

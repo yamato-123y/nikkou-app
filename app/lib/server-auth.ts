@@ -33,9 +33,10 @@ export const newToken = () => randomBytes(32).toString('base64url');
 export const newRevision = () => randomUUID();
 const derive = (password: string, salt: string) => new Promise<Buffer>((resolve,reject) =>
   scrypt(password, salt, 64, {N:32768,r:8,p:3,maxmem:64*1024*1024}, (err,key)=>err?reject(err):resolve(key as Buffer)));
-export const validPassword = (v: unknown): v is string => typeof v==='string' && v.length>=12 && v.length<=128 && v.trim()===v;
-export async function passwordHash(password: string) {
-  if (!validPassword(password)) throw new AuthError(400,'パスワードは12文字以上128文字以下（前後空白なし）にしてください。');
+export const passwordMinLength = (role: Role) => role === 'viewer' ? 8 : 12;
+export const validPassword = (v: unknown, role: Role): v is string => typeof v==='string' && v.length>=passwordMinLength(role) && v.length<=128 && v.trim()===v;
+export async function passwordHash(password: string, role: Role) {
+  if (!validPassword(password, role)) throw new AuthError(400,`パスワードは${passwordMinLength(role)}文字以上128文字以下（前後空白なし）にしてください。`);
   const salt = randomBytes(24).toString('hex');
   return salt + ':' + (await derive(password,salt)).toString('hex');
 }

@@ -37,7 +37,7 @@ export async function POST(req:Request){
         if(!names.includes(name)||retired(settings,name))throw new AuthError(400,'在籍中の作業員マスタを確認してください。');
       }
       const id=accountId(role,name);
-      const hash=await passwordHash(body.password);
+      const hash=await passwordHash(body.password,role);
       const result=await d.from(ACCOUNT_TABLE).insert({id,role,display_name:name,password_hash:hash,enabled:true});
       if(result.error?.code==='23505')throw new AuthError(409,'登録済みです。再設定してください。');
       checked(result);await event(session.accountId,'account_created',id);
@@ -51,7 +51,7 @@ export async function POST(req:Request){
       if(!checked(result)?.length)throw new AuthError(404,'対象端末が見つかりません。');
     }else{
       let patch:any={revision:newRevision()};
-      if(action==='resetPassword') patch.password_hash=await passwordHash(body.password);
+      if(action==='resetPassword') patch.password_hash=await passwordHash(body.password,account.role);
       else if(action==='setEnabled'){
         if(id==='admin'||typeof body.enabled!=='boolean')throw new AuthError(400,'このアカウントの停止はできません。');
         patch.enabled=body.enabled;

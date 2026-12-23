@@ -3,9 +3,20 @@ export const dynamic='force-dynamic';
 export const runtime='nodejs';
 export async function GET(req:Request) {
   try {
-    const mode=new URL(req.url).searchParams.get('mode')==='reporter'?'reporter':'staff';
+    const params=new URL(req.url).searchParams;
+    const mode=params.get('mode')==='reporter'?'reporter':'staff';
+    if(mode==='reporter'&&params.get('choices')==='1'){
+      // 利用者が承認したログイン用選択肢。利用可能な報告者名のみ返す。
+      const [rows,settings]=await Promise.all([
+        db().from(ACCOUNT_TABLE).select('display_name').eq('role','reporter').eq('enabled',true),
+        getSettings()
+      ]);
+      const names=Array.from(new Set((checked(rows)||[]).map(row=>cleanName(row.display_name)).filter(name=>name&&!retired(settings,name))));
+      const order=(name:string)=>{const index=REPORTER_NAMES.indexOf(name);return index<0?REPORTER_NAMES.length:index;};
+      names.sort((a,b)=>order(a)-order(b)||a.localeCompare(b,'ja'));
+      return response({reporters:names});
+    }
     const sess=await currentSession(req,mode);
-    // ログイン前には個人名やアカウント一覧を返さない。
     return response({session:sess?{role:sess.role,name:sess.name,expiresAt:sess.expiresAt}:null});
   } catch(e){return failure(e);}
 }
@@ -19,7 +30,7 @@ export async function POST(req:Request) {
       const res=response({success:true});setSessionCookie(res,mode,'',0);return res;
     }
     const role=body?.role as Role;
-    if(!['admin','viewer','reporter'].includes(role)||!validPassword(body?.password))throw new AuthError(401,'ログイン情報を確認してください。');
+    if(!['admin','viewer','reporter'].includes(role)||!validPassword(body?.password,role))throw new AuthError(401,'ログイン情報を確認してください。');
     const name=role==='reporter'?cleanName(body.name):role;
     if(!name||name.length>80)throw new AuthError(401,'ログイン情報を確認してください。');
     const id=accountId(role,name);
@@ -33,8 +44,8 @@ export async function POST(req:Request) {
     // 管理者初回だけRenderの新しい初期パスワードから登録する。既存アカウントには適用しない。
     if(role==='admin'&&!account){
       const bootstrap=process.env.YAMATO_BOOTSTRAP_ADMIN_PASSWORD||'';
-      if(validPassword(bootstrap)&&body.password===bootstrap){
-        const hash=await passwordHash(bootstrap);
+      if(validPassword(bootstrap,'admin')&&body.password===bootstrap){
+        const hash=await passwordHash(bootstrap,'admin');
         const result=await d.from(ACCOUNT_TABLE).insert({id,role:'admin',display_name:'管理者',password_hash:hash,enabled:true});
         if(result.error&&result.error.code!=='23505')throw new Error('Bootstrap failed');
         account=await getAccount(id);
