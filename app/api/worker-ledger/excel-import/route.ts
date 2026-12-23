@@ -88,7 +88,7 @@ const sourceKey = (row: ImportRow) =>
 
 export async function POST(request: Request) {
   try {
-    assertAdmin(request);
+    await assertAdmin(request);
     const form = await request.formData();
     const file = form.get('file');
     const workersRaw = String(form.get('workers') || '[]');
@@ -183,7 +183,7 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
-    assertAdmin(request);
+    await assertAdmin(request);
     const body = await request.json();
     const rows: ImportRow[] = Array.isArray(body?.rows) ? body.rows : [];
     const candidates = rows.filter((row) => row && row.status === 'new' && row.worker_name && row.qualification_name);

@@ -8,6 +8,7 @@ import { readCompanyCalendarHolidayPdf } from './company-calendar-pdf';
 import ScheduleEditor from './schedule-editor';
 import EstimateEditor from './estimate-editor';
 import PushAdmin from './push-admin';
+import {loginSession,logoutSession,readSession} from '../components/login-gate';
 
 // リース品の互換識別：
 // 過去日報の「〈業者名〉品名」を読み取りつつ、現在のマスタは「業者 + 品名」で区別する。
@@ -588,9 +589,17 @@ export default function AdminPage() {
       targetReporters: [] as string[]
     };
   });
-  const announcementReporterOptions = [
-    '岩橋', '寺岡', '塩澤', '徳本', '吉田', '湯浅', '島村', '鳥羽', '嶋田'
-  ];
+  const [announcementReporterOptions,setAnnouncementReporterOptions]=useState<string[]>([]);
+  useEffect(()=>{
+    if(authRole!=='admin'){setAnnouncementReporterOptions([]);return;}
+    let active=true;
+    fetch('/api/login-admin',{cache:'no-store'}).then(async res=>{
+      if(!res.ok)throw new Error('報告者一覧を取得できませんでした。');
+      const data=await res.json();
+      if(active)setAnnouncementReporterOptions((data.accounts||[]).filter((a:any)=>a.role==='reporter'&&a.enabled&&!a.retired).map((a:any)=>String(a.display_name)));
+    }).catch(()=>{if(active)setAnnouncementReporterOptions([]);});
+    return()=>{active=false;};
+  },[authRole]);
   const [dailyAnnouncementSaving, setDailyAnnouncementSaving] = useState(false);
   // 現場ごとの突発的な追加経費（管理画面から自由追加）
   const [customExtraExpenses, setCustomExtraExpenses] = useState<any>({});
@@ -775,8 +784,7 @@ export default function AdminPage() {
       if (authRole === 'admin') {
         try {
           const response = await fetch('/api/worker-ledger/hire-dates', {
-            cache: 'no-store',
-            headers: { 'x-admin-password': sessionStorage.getItem('yamato-admin-token') || '' }
+            cache: 'no-store'
           });
           if (!response.ok) throw new Error('入社日取得失敗');
           const data = await response.json();
@@ -2602,22 +2610,27 @@ export default function AdminPage() {
   };
 
 
-  const handleLogin = (role: 'admin' | 'viewer') => {
-    const targetPassword = role === 'viewer' ? viewerPassword : password;
-    if (targetPassword === '19770323') {
-      // 権限を確定してから認証済みにする。ログイン直後のデータ取得が
-      // authRole 未確定の瞬間に走らないようにする。
-      setAuthRole(role);
-      setIsAuthed(true);
-      if (typeof window !== 'undefined') {
-        sessionStorage.setItem('yamato-admin-auth', role);
-        sessionStorage.setItem('yamato-admin-token', targetPassword);
-      }
-      if (role === 'viewer') setViewerSection('home');
-    } else {
-      alert('パスワードが間違っています。');
-    }
+  const handleLogin = async (role: 'admin' | 'viewer') => {
+    try {
+      await loginSession(role,role==='viewer'?viewerPassword:password);
+      setPassword('');setViewerPassword('');
+      setAuthRole(role);setIsAuthed(true);
+      if(role==='viewer')setViewerSection('home');
+    }catch(e:any){alert(e.message);}
   };
+  useEffect(()=>{
+    let alive=true;
+    const check=()=>readSession('staff').then(s=>{
+      if(!alive)return;
+      const role=s?.role==='admin'||s?.role==='viewer'?s.role:null;
+      setAuthRole(role);setIsAuthed(!!role);
+    }).catch(()=>{});
+    sessionStorage.removeItem('yamato-admin-auth');sessionStorage.removeItem('yamato-admin-token');
+    void check();
+    const timer=window.setInterval(check,60000);
+    window.addEventListener('focus',check);
+    return()=>{alive=false;window.clearInterval(timer);window.removeEventListener('focus',check);};
+  },[]);
 
   const getMasterAnnouncementCategory = (key: string) => {
     const labels: Record<string, string> = {
@@ -8189,6 +8202,7 @@ export default function AdminPage() {
               { heading: '登録・お知らせ', items: [
                 { key: 'custom-machines', icon: '⚠️', label: '自由入力機械' },
                 { key: 'announcements', icon: '📢', label: 'お知らせ' },
+                { key: 'accounts', icon: '🔐', label: 'ログイン・アカウント管理' },
                 { key: 'master', icon: '⚙️', label: 'マスタ登録' }
               ]},
               { heading: '完了・保管', items: [
@@ -8201,6 +8215,7 @@ export default function AdminPage() {
                   {group.items.map((item) => {
                     const active = item.key === adminNavView;
                     const baseClass = `flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left font-bold transition ${active ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100'}`;
+                    if (item.key === 'accounts') return <a key={item.key} href="/admin/accounts" className={baseClass} onClick={e=>{if(!confirmUnsavedBeforeAction('アカウント管理へ移動する'))e.preventDefault();}}><span className="w-6 text-center">{item.icon}</span><span>{item.label}</span></a>;
                     if (item.key === 'invoice') return <button key={item.key} type="button" onClick={() => setShowInvoiceProgressModal(true)} className={baseClass}><span className="w-6 text-center">{item.icon}</span><span>{item.label}</span></button>;
                     if (item.key === 'disposal') return <button key={item.key} type="button" onClick={() => setShowAllMonthlyDisposalModal(true)} className={baseClass}><span className="w-6 text-center">{item.icon}</span><span>{item.label}</span></button>;
                     if (item.key === 'scrap') return <button key={item.key} type="button" onClick={openScrapReconcileModal} className={baseClass}><span className="w-6 text-center">{item.icon}</span><span>{item.label}</span></button>;
@@ -8253,13 +8268,9 @@ export default function AdminPage() {
             </button>
           )}
           <button
-            onClick={() => {
-              setIsAuthed(false);
-              setAuthRole(null);
-              if (typeof window !== 'undefined') {
-                sessionStorage.removeItem('yamato-admin-auth');
-                sessionStorage.removeItem('yamato-admin-token');
-              }
+            onClick={async () => {
+              if(!confirmUnsavedBeforeAction('ログアウトする'))return;
+              try{await logoutSession('staff');setIsAuthed(false);setAuthRole(null);setReports([]);setSettings({});}catch(e:any){alert(e.message);}
             }}
             className="min-w-0 flex-1 md:flex-none bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 md:px-4 py-2.5 rounded-xl font-normal text-xs md:text-base transition"
           >
@@ -8317,7 +8328,8 @@ export default function AdminPage() {
             { heading: '登録・その他', items: [
               { key: 'custom-machines', icon: '⚠️', label: '自由入力機械' },
               { key: 'announcements', icon: '📢', label: 'お知らせ' },
-              { key: 'master', icon: '⚙️', label: 'マスタ登録' },
+              { key: 'accounts', icon: '🔐', label: 'ログイン・アカウント管理' },
+                { key: 'master', icon: '⚙️', label: 'マスタ登録' },
               { key: 'completed', icon: '📁', label: '完了済現場' }
             ]}
           ].map((group) => (
@@ -8327,6 +8339,7 @@ export default function AdminPage() {
                 {group.items.map((item) => {
                   const isCurrent = item.key === adminNavView;
                   const btnClass = `flex min-h-[52px] w-full items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-[13px] leading-snug font-normal transition ${isCurrent ? 'border-slate-600 bg-slate-100 text-slate-900' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`;
+                  if (item.key === 'accounts') return <a key={item.key} href="/admin/accounts" className={btnClass} onClick={e=>{if(!confirmUnsavedBeforeAction('アカウント管理へ移動する'))e.preventDefault();}}><span>{item.icon}</span><span>{item.label}</span></a>;
                   if (item.key === 'workers') return <a key={item.key} href="/admin/workers" className={btnClass}><span className="shrink-0 text-lg">{item.icon}</span><span>{item.label}</span></a>;
                   return (
                     <button

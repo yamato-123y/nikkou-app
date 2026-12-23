@@ -5,7 +5,7 @@ export const runtime = 'nodejs';
 
 export async function POST(request: Request) {
   try {
-    assertAdmin(request);
+    await assertAdmin(request);
     const form = await request.formData();
     const file = form.get('file');
     const workerName = String(form.get('workerName') || '').trim();

@@ -1,3 +1,4 @@
+import { requireRole, failure } from '@/app/lib/server-auth';
 // 大和のExcelひな形を直接編集する。既存の印影・罫線・数式・画像を残すため
 // XLSX全体を作り直さず、ZIP内の必要なセルだけを更新する。
 import { NextResponse } from 'next/server';
@@ -86,7 +87,8 @@ const excelDate=(value:string)=>{
   const date=new Date(`${value}T00:00:00Z`);
   return Number.isFinite(date.getTime())?Math.round((date.getTime()-Date.UTC(1899,11,30))/86400000):null;
 };
-export async function POST(req:Request){
+export async function POST(req:Request) {
+  try { await requireRole(req, ['admin', 'viewer']); } catch (e) { return failure(e); }
   try{
     const json=await req.json();
     const est=json?.estimate;

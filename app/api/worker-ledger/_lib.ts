@@ -1,3 +1,4 @@
+import { requireRole } from '@/app/lib/server-auth';
 const getEnv = (...names: string[]) => {
   for (const name of names) {
     const value = process.env[name];
@@ -6,7 +7,6 @@ const getEnv = (...names: string[]) => {
   return '';
 };
 
-export const ADMIN_PASSWORD = getEnv('ADMIN_PASSWORD', 'YAMATO_ADMIN_PASSWORD') || '19770323';
 
 export const getSupabaseConfig = () => {
   const url = getEnv('SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL');
@@ -17,14 +17,7 @@ export const getSupabaseConfig = () => {
   return { url: url.replace(/\/$/, ''), serviceKey };
 };
 
-export const assertAdmin = (request: Request) => {
-  const supplied = request.headers.get('x-admin-password') || '';
-  if (supplied !== ADMIN_PASSWORD) {
-    const error: any = new Error('Unauthorized');
-    error.status = 401;
-    throw error;
-  }
-};
+export const assertAdmin = async (request: Request) => { await requireRole(request, ['admin']); };
 
 export const supabaseRest = async (
   path: string,

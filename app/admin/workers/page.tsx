@@ -1,4 +1,5 @@
 'use client';
+import {loginSession,readSession} from '../../components/login-gate';
 
 import { useEffect, useMemo, useState, useRef } from 'react';
 import { exportWorkerRoster } from './roster-export';
@@ -319,7 +320,6 @@ const parseHealthStoredZip = async (file: File) => {
   return { manifest, readEntry };
 };
 
-const ADMIN_PASSWORD = '19770323';
 
 const emptyProfile = (name: string): WorkerProfile => ({
   worker_name: name,
@@ -433,14 +433,12 @@ export default function WorkerLedgerPage() {
   const [healthPackProgress, setHealthPackProgress] = useState('');
   const [printSelectedWorkers, setPrintSelectedWorkers] = useState<string[]>([]);
 
-  const token = () => sessionStorage.getItem('yamato-admin-token') || '';
 
   const api = async (url: string, init: RequestInit = {}) => {
     const response = await fetch(url, {
       ...init,
       cache: 'no-store',
       headers: {
-        'x-admin-password': token(),
         ...(init.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
         ...(init.headers || {})
       }
@@ -477,8 +475,7 @@ export default function WorkerLedgerPage() {
   };
 
   useEffect(() => {
-    const ok = sessionStorage.getItem('yamato-admin-auth') === 'admin' && !!sessionStorage.getItem('yamato-admin-token');
-    setIsAuthed(ok);
+    void readSession('staff').then(s=>setIsAuthed(s?.role==='admin')).catch(()=>setIsAuthed(false));
   }, []);
 
   useEffect(() => {
@@ -577,14 +574,8 @@ export default function WorkerLedgerPage() {
     const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='資格保有者一覧.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
 
-  const login = () => {
-    if (password !== ADMIN_PASSWORD) {
-      alert('パスワードが違います。');
-      return;
-    }
-    sessionStorage.setItem('yamato-admin-auth', 'admin');
-    sessionStorage.setItem('yamato-admin-token', password);
-    setIsAuthed(true);
+  const login = async () => {
+    try{await loginSession('admin',password);setPassword('');setIsAuthed(true);}catch(e:any){alert(e.message);}
   };
 
   const saveProfile = async () => {

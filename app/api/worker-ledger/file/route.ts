@@ -1,9 +1,10 @@
+export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { assertAdmin, getSupabaseConfig, supabaseRest } from '../_lib';
 
 export async function GET(request: Request) {
   try {
-    assertAdmin(request);
+    await assertAdmin(request);
     const url = new URL(request.url);
     const path = String(url.searchParams.get('path') || '').trim();
     if (!path) return NextResponse.json({ error: 'ファイル指定がありません。' }, { status: 400 });

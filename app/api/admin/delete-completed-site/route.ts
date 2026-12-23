@@ -1,3 +1,4 @@
+import { requireRole, failure } from '@/app/lib/server-auth';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
@@ -88,6 +89,7 @@ const listPhotoPaths = async (
 };
 
 export async function POST(req: NextRequest) {
+  try { await requireRole(req, ['admin']); } catch (e) { return failure(e); }
   try {
     const body = await req.json();
     const location = String(body?.location || '').trim();

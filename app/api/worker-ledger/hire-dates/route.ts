@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 // 勤怠の判定に必要な２項目だけを取得する読み取り専用API。
 export async function GET(request: Request) {
   try {
-    assertAdmin(request);
+    await assertAdmin(request);
     const result = await supabaseRest('/rest/v1/worker_profiles?select=worker_name,hire_date&order=worker_name.asc');
     const rows = await result.json();
     if (!Array.isArray(rows)) throw new Error('Invalid worker profile response');

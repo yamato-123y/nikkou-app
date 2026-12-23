@@ -1,10 +1,12 @@
+import { requireRole, failure } from '@/app/lib/server-auth';
 import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(request: Request) {
+  try { await requireRole(request, ['admin', 'viewer']); } catch (e) { return failure(e); }
   try {
     const filePath = path.join(process.cwd(), 'data', 'reports.json');
     if (!fs.existsSync(filePath)) {

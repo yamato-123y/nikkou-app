@@ -101,7 +101,7 @@ const isBlank = (value: any) => value == null || String(value).trim() === '';
 
 export async function POST(request: Request) {
   try {
-    assertAdmin(request);
+    await assertAdmin(request);
     const form = await request.formData();
     const file = form.get('file');
     const workersRaw = String(form.get('workers') || '[]');
@@ -254,7 +254,7 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
-    assertAdmin(request);
+    await assertAdmin(request);
     const body = await request.json();
     const rows: any[] = Array.isArray(body?.rows) ? body.rows.filter((r: any) => r?.status === 'matched' && r?.worker_name) : [];
     if (rows.length === 0) return NextResponse.json({ error: '登録できる作業員がありません。' }, { status: 400 });

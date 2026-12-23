@@ -3,6 +3,9 @@ import { useState, useEffect } from 'react';
 import { cleanMiscExpenses, emptyMiscExpense, miscFields, miscText, miscTotal, readMiscExpenses } from './lib/misc-expenses';
 import { isTripSite, hasTripReportData } from './lib/trip-site';
 import PushOptIn from './components/push-opt-in';
+import ReporterLogin, {readSession,logoutSession} from './components/login-gate';
+
+const dailyFetch=(url:string,init:RequestInit={})=>fetch(url,{...init,headers:{...Object.fromEntries(new Headers(init.headers).entries()),'x-yamato-mode':'reporter'}});
 
 // リース品の互換識別：
 // 過去日報の「〈業者名〉品名」を読み取りつつ、現在のマスタは「業者 + 品名」で区別する。
@@ -66,7 +69,23 @@ const formatLeaseSelectionLabel = (value: any) => {
 };
 
 
-export default function Home() {
+export default function Home(){
+  const [identity,setIdentity]=useState<string|null|undefined>(undefined);
+  const [problem,setProblem]=useState('');
+  useEffect(()=>{
+    let mounted=true;
+    const check=()=>readSession('reporter').then(s=>{if(mounted){setProblem('');setIdentity(s?.role==='reporter'?s.name:null);}}).catch(e=>{if(mounted){setProblem(e.message);setIdentity(old=>old===undefined?null:old);}});
+    void check();
+    const onFocus=()=>void check();
+    window.addEventListener('focus',onFocus);
+    const timer=window.setInterval(onFocus,60000);
+    return()=>{mounted=false;window.removeEventListener('focus',onFocus);window.clearInterval(timer);};
+  },[]);
+  if(identity===undefined)return <div className="p-6 text-center">ログイン状態を確認中…</div>;
+  if(!identity)return <>{problem&&<p className="text-center p-3 text-sm text-rose-700">{problem}</p>}<ReporterLogin onLogin={name=>{setProblem('');setIdentity(name);}}/></>;
+  return <DailyForm key={identity} identity={identity} onLogout={async()=>{try{await logoutSession('reporter');setIdentity(null);}catch(e:any){alert(e.message);}}}/>;
+}
+function DailyForm({identity,onLogout}:{identity:string;onLogout:()=>void}) {
   const [settings, setSettings] = useState<any>({});
   const [reports, setReports] = useState<any[]>([]);
   const [showCostSummaryModal, setShowCostSummaryModal] = useState(false);
@@ -82,7 +101,7 @@ export default function Home() {
   const [location, setLocation] = useState('');
   const [manager, setManager] = useState('');
   // この端末の報告者。初回に選択し、以後は localStorage に記憶する。
-  const [reporter, setReporter] = useState('');
+  const [reporter, setReporter] = useState(identity);
   const [isReporterEditing, setIsReporterEditing] = useState(false);
   const [showMoreAnnouncements, setShowMoreAnnouncements] = useState(false);
   const [announcementAckSavingId, setAnnouncementAckSavingId] = useState<string | null>(null);
@@ -163,7 +182,7 @@ export default function Home() {
 
     try {
       setSitePhotoLoading(true);
-      const res = await fetch(`/api/site-photos?location=${encodeURIComponent(locationName)}`, { cache: 'no-store' });
+      const res = await dailyFetch(`/api/site-photos?location=${encodeURIComponent(locationName)}`, { cache: 'no-store' });
       if (!res.ok) throw new Error('写真の取得に失敗しました');
       const data = await res.json();
       setSitePhotos({
@@ -234,7 +253,7 @@ export default function Home() {
       formData.append('type', type);
       formData.append('file', compressed);
 
-      const res = await fetch('/api/site-photos', {
+      const res = await dailyFetch('/api/site-photos', {
         method: 'POST',
         body: formData
       });
@@ -264,25 +283,12 @@ export default function Home() {
   const [draftReady, setDraftReady] = useState(false);
   const [pendingDraft, setPendingDraft] = useState<any>(null);
 
-  useEffect(() => {
-    try {
-      const savedReporter = window.localStorage.getItem('yamato_daily_reporter') || '';
-      if (savedReporter) {
-        setReporter(savedReporter);
-        setIsReporterEditing(false);
-      } else {
-        setIsReporterEditing(true);
-      }
-    } catch (e) {
-      console.error('報告者の端末保存を読み込めませんでした。', e);
-      setIsReporterEditing(true);
-    }
-  }, []);
+  useEffect(()=>{setReporter(identity);setIsReporterEditing(false);},[identity]);
 
   useEffect(() => {
     Promise.all([
-      fetch('/api/settings', { cache: 'no-store' }).then(res => res.json()),
-      fetch('/api/reports', { cache: 'no-store' }).then(res => res.json())
+      dailyFetch('/api/settings', { cache: 'no-store' }).then(res => {if(!res.ok)throw new Error('設定の取得に失敗しました');return res.json();}),
+      dailyFetch('/api/reports', { cache: 'no-store' }).then(res => {if(!res.ok)throw new Error('日報の取得に失敗しました');return res.json();})
     ])
       .then(([settingsData, reportsData]) => {
         setSettings(settingsData || {});
@@ -1156,7 +1162,7 @@ export default function Home() {
       // 後からマスタ単価を変更しても、この日報の金額は変わらない。
       reportPayload.costSnapshot = buildDailyReportCostSnapshot(reportPayload);
 
-      const res = await fetch('/api/reports', {
+      const res = await dailyFetch('/api/reports', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(reportPayload)
@@ -1168,8 +1174,7 @@ export default function Home() {
 
       // 正常送信できた日報の下書きだけ削除する。
       try {
-        const draftOwner = String(effectiveReporter || reporter || '未設定').trim() || '未設定';
-        window.localStorage.removeItem(`yamato_daily_draft_v1_${draftOwner}`);
+        window.localStorage.removeItem(getDailyDraftKey(effectiveReporter));
       } catch (draftError) {
         console.error('下書きの削除に失敗しました。', draftError);
       }
@@ -1456,7 +1461,7 @@ export default function Home() {
   const effectiveReporter = isStorageYardSelected ? yardManagerName : reporter;
   const effectiveManager = isStorageYardSelected ? yardManagerName : manager;
 
-  const getDailyDraftKey = (owner: string) => `yamato_daily_draft_v1_${String(owner || '未設定').trim() || '未設定'}`;
+  const getDailyDraftKey = (owner: string) => `yamato_daily_draft_v1_${owner===identity?identity:identity+'__yard__'+owner}`;
 
   // 報告者が確定した時、この端末に未送信の下書きがあれば復元確認を出す。
   useEffect(() => {
@@ -1586,41 +1591,16 @@ export default function Home() {
     return /^\d{4}-\d{2}-\d{2}$/.test(retiredAt) && retiredAt < targetDate;
   };
   // 報告者は従来の対象者から退職済みを除く（未登録の対象者は従来どおり残す）。
-  const reporterOptions = [
-    '岩橋', '寺岡', '塩澤', '徳本', '吉田', '湯浅', '島村', '鳥羽', '嶋田'
-  ].filter(name => !isRetiredWorkerForDate(name, new Date().toLocaleDateString('sv-SE')));
-
-  // 以前この端末に対象外の報告者が保存されていた場合は、
-  // 一度だけ選び直してもらう。
-  useEffect(() => {
-    if (!reporter || reporterOptions.includes(reporter)) return;
-    setReporter('');
-    setIsReporterEditing(true);
-    try {
-      window.localStorage.removeItem('yamato_daily_reporter');
-    } catch (e) {
-      console.error('対象外の報告者設定を解除できませんでした。', e);
-    }
-  }, [reporter, settings.workers]);
-
-  const saveReporterToDevice = (name: string) => {
-    setReporter(name);
-    if (!name) return;
-    try {
-      window.localStorage.setItem('yamato_daily_reporter', name);
-    } catch (e) {
-      console.error('報告者を端末に保存できませんでした。', e);
-    }
-    setIsReporterEditing(false);
-  };
+  const reporterOptions = [identity];
+  const saveReporterToDevice = (_name: string) => { alert('報告者を変更するにはログアウトして再ログインしてください。'); };
 
   // 管理者からの未読返信。現在この端末で選択している報告者本人の分だけ表示する。
   const unreadAdminReplies = reports
     .filter((r: any) => {
-      const reportReporter = String(r?.reporter || r?.data?.reporter || '').trim();
+      const reportReporter = String(r?.submittedBy || r?.reporter || r?.data?.reporter || '').trim();
       const reply = String(r?.adminReply || r?.data?.adminReply || '').trim();
       const readAt = r?.adminReplyReadAt || r?.data?.adminReplyReadAt;
-      return !!effectiveReporter && reportReporter === effectiveReporter && !!reply && !readAt;
+      return reportReporter === identity && !!reply && !readAt;
     })
     .sort((a: any, b: any) =>
       String(b?.adminReplyAt || b?.data?.adminReplyAt || b?.createdAt || '').localeCompare(
@@ -1630,18 +1610,14 @@ export default function Home() {
 
   const markAdminReplyRead = async (report: any) => {
     if (!report) return;
-    const reportReporter = String(report?.reporter || report?.data?.reporter || '').trim();
-    if (!effectiveReporter || reportReporter !== effectiveReporter) return;
+    const reportReporter = String(report?.submittedBy || report?.reporter || report?.data?.reporter || '').trim();
+    if (reportReporter !== identity) return;
 
     const readAt = new Date().toISOString();
-    const payload = {
-      ...report,
-      adminReplyReadAt: readAt,
-      id: report.id || report._id
-    };
+    const payload = { action:'ackReply', id:report.id || report._id };
 
     try {
-      const res = await fetch('/api/reports', {
+      const res = await dailyFetch('/api/reports', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -1668,7 +1644,7 @@ export default function Home() {
       : [];
 
   const isAnnouncementAcknowledgedByCurrentReporter = (announcement: any) => {
-    const currentReporter = String(effectiveReporter || '').trim();
+    const currentReporter = identity;
     if (!currentReporter) return false;
     return getAnnouncementAcknowledgements(announcement).some(
       (x: any) => String(x?.reporter || '').trim() === currentReporter
@@ -1677,13 +1653,13 @@ export default function Home() {
 
   const acknowledgeDailyAnnouncement = async (announcement: any) => {
     const announcementId = String(announcement?.id || '').trim();
-    const currentReporter = String(effectiveReporter || '').trim();
+    const currentReporter = identity;
     if (!announcementId || !currentReporter || announcementAckSavingId) return;
     if (isAnnouncementAcknowledgedByCurrentReporter(announcement)) return;
 
     try {
       setAnnouncementAckSavingId(announcementId);
-      const latestRes = await fetch('/api/settings', { cache: 'no-store' });
+      const latestRes = await dailyFetch('/api/settings', { cache: 'no-store' });
       if (!latestRes.ok) throw new Error('最新設定の取得に失敗しました');
       const latestSettings = await latestRes.json();
       const latestAnnouncements = Array.isArray(latestSettings?.dailyAnnouncements)
@@ -1708,10 +1684,10 @@ export default function Home() {
       });
 
       const newData = { ...latestSettings, dailyAnnouncements: nextAnnouncements };
-      const saveRes = await fetch('/api/settings', {
+      const saveRes = await dailyFetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newData)
+        body: JSON.stringify({action:'ackAnnouncement',announcementId})
       });
       if (!saveRes.ok) throw new Error('確認状態の保存に失敗しました');
       setSettings(newData);
@@ -1730,7 +1706,7 @@ export default function Home() {
       : [];
     // 既存のお知らせには対象指定がないため、従来どおり全員向けとして扱う。
     if (n?.audience !== 'selected' || targets.length === 0) return true;
-    return !!effectiveReporter && targets.includes(String(effectiveReporter).trim());
+    return targets.includes(identity);
   };
   const manualAnnouncements = (Array.isArray(settings.dailyAnnouncements) ? settings.dailyAnnouncements : [])
     .filter((n: any) => (!n?.startDate || n.startDate <= announcementToday) && (!n?.endDate || n.endDate >= announcementToday))
@@ -1750,7 +1726,7 @@ export default function Home() {
       {/* ヘッダー */}
       <div className="bg-[#1e293b] text-white p-6 rounded-2xl text-center shadow-md">
         <h1 className="text-2xl font-black">📱 現場日報入力</h1>
-        <p className="text-sm text-slate-300 mt-1">株式会社大和</p>
+        <p className="text-sm text-slate-300 mt-1">株式会社大和</p><button type="button" onClick={onLogout} className="mt-2 text-xs underline">ログアウト（報告者変更）</button>
       </div>
 
       {activeAnnouncementCount > 0 && (
@@ -1874,7 +1850,7 @@ export default function Home() {
             </div>
             <button
               type="button"
-              onClick={() => setIsReporterEditing(true)}
+              onClick={onLogout}
               className="shrink-0 px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold"
             >
               変更
@@ -1891,7 +1867,7 @@ export default function Home() {
         <section className="rounded-2xl border-2 border-emerald-300 bg-emerald-50 shadow-sm overflow-hidden">
           <div className="px-4 py-3 border-b border-emerald-200 bg-white/70">
             <div className="font-black text-emerald-900">💬 管理者からの返信</div>
-            <div className="mt-1 text-xs font-bold text-emerald-700">{effectiveReporter}さん宛の未確認メッセージです。</div>
+            <div className="mt-1 text-xs font-bold text-emerald-700">{identity}さん宛の未確認メッセージです。</div>
           </div>
           <div className="p-4 space-y-3">
             {unreadAdminReplies.map((r: any, idx: number) => {

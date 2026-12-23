@@ -1,4 +1,5 @@
 'use client';
+import {loginSession,readSession} from '../../components/login-gate';
 
 import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -36,14 +37,10 @@ function SiteDetailContent() {
     }
   }, [isAuthed, siteName]);
 
-  const handleLogin = (role: 'admin' | 'viewer') => {
-    if (password === 'yamato123' || password === 'yamato') {
-      setIsAuthed(true);
-      setAuthRole(role);
-    } else {
-      alert('パスワードが間違っています。');
-    }
+  const handleLogin = async (role:'admin'|'viewer') => {
+    try{await loginSession(role,password);setPassword('');setAuthRole(role);setIsAuthed(true);}catch(e:any){alert(e.message);}
   };
+  useEffect(()=>{void readSession('staff').then(s=>{if(s?.role==='admin'||s?.role==='viewer'){setAuthRole(s.role);setIsAuthed(true);}}).catch(()=>{});},[]);
 
   if (!isAuthed) {
     return (

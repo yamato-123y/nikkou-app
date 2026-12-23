@@ -1,4 +1,5 @@
-import { authorized, isReporter, jsonError, pushDb } from '@/app/lib/push';
+import { requireRole, failure, db, checked, ACCOUNT_TABLE, getSettings, retired } from '@/app/lib/server-auth';
+import { authorized, jsonError, pushDb } from '@/app/lib/push';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 const templates = [
@@ -7,6 +8,10 @@ const templates = [
   '明日の現場予定を確認してください。',
   '会社からのお知らせがあります。',
 ];
+async function activeReporters():Promise<string[]> {
+  const [accounts,settings]=await Promise.all([db().from(ACCOUNT_TABLE).select('display_name').eq('role','reporter').eq('enabled',true),getSettings()]);
+  return (checked(accounts)||[]).map(a=>String(a.display_name)).filter(n=>!retired(settings,n));
+}
 function preparePush() {
   const vapidPublic = process.env.VAPID_PUBLIC_KEY || '';
   const vapidPrivate = process.env.VAPID_PRIVATE_KEY || '';
@@ -17,6 +22,7 @@ function preparePush() {
   return webpush;
 }
 export async function GET(request: Request) {
+  try { await requireRole(request, ['admin']); } catch (e) { return failure(e); }
   if (!authorized(request)) return jsonError('通知管理キーが正しくありません。', 401);
   try {
     const db = pushDb();
@@ -27,15 +33,17 @@ export async function GET(request: Request) {
     if (deviceError || historyError) throw deviceError || historyError;
     const counts: Record<string, number> = {};
     for (const device of devices || []) counts[device.reporter] = (counts[device.reporter] || 0) + 1;
-    return Response.json({ counts, history: history || [], templates });
+    return Response.json({ counts, history: history || [], templates, people:await activeReporters() });
   } catch (e) { console.error(e); return jsonError('通知の情報を取得できませんでした。テーブル設定を確認してください。', 500); }
 }
 export async function POST(request: Request) {
+  try { await requireRole(request, ['admin']); } catch (e) { return failure(e); }
   if (!authorized(request)) return jsonError('通知管理キーが正しくありません。', 401);
   try {
     const { recipients, message } = await request.json();
-    const names = Array.isArray(recipients) ? Array.from(new Set(recipients)) : [];
-    if (!names.length || names.some((n) => !isReporter(n))) return jsonError('通知先を選択してください。');
+    const names = Array.isArray(recipients) ? Array.from(new Set<string>(recipients.filter((v:unknown):v is string=>typeof v==='string'))) : [];
+    const people=await activeReporters();
+    if (!names.length || names.some((n) => typeof n !== 'string' || !people.includes(n))) return jsonError('通知先を選択してください。');
     const body = String(message || '').trim();
     if (!body || body.length > 300) return jsonError('本文は1～300文字で入力してください。');
     const db = pushDb();
@@ -48,6 +56,8 @@ export async function POST(request: Request) {
     const errors: string[] = [];
     const sent = await Promise.allSettled((subscriptions || []).map(async (row) => {
       try {
+        const u=new URL(row.endpoint);
+        if(u.protocol!=='https:'||u.username||u.password||u.port||!['fcm.googleapis.com','updates.push.services.mozilla.com','web.push.apple.com','notify.windows.com'].some(h=>u.hostname===h||u.hostname.endsWith('.'+h)))throw new Error('Invalid push endpoint');
         await webpush.sendNotification({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } },
           JSON.stringify({ title: '大和 日報アプリ', body, url: '/' }), { TTL: 86400 });
         successes++;

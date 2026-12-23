@@ -1,3 +1,5 @@
+export const dynamic = 'force-dynamic';
+import { requireRole, failure } from '@/app/lib/server-auth';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 
@@ -101,6 +103,7 @@ const withSignedUrls = async (items: any[]) =>
   );
 
 export async function GET(req: NextRequest) {
+  try { await requireRole(req, ['admin', 'viewer', 'reporter']); } catch (e) { return failure(e); }
   try {
     const location = req.nextUrl.searchParams.get('location')?.trim() || '';
     if (!location) {
@@ -123,6 +126,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  try { await requireRole(req, ['admin', 'reporter']); } catch (e) { return failure(e); }
   try {
     const formData = await req.formData();
     const location = String(formData.get('location') || '').trim();
@@ -189,6 +193,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  try { await requireRole(req, ['admin']); } catch (e) { return failure(e); }
   try {
     const body = await req.json();
     const path = String(body?.path || '').trim();

@@ -74,7 +74,7 @@ export default function EstimateEditor({onClose}: {onClose:()=>void}) {
       const latestEstimates=latest.yamatoEstimates && typeof latest.yamatoEstimates==='object' && !Array.isArray(latest.yamatoEstimates)?latest.yamatoEstimates:{};
       const item={...estimate,updatedAt:new Date().toISOString()};
       const merged={...latestEstimates,[item.id]:item};
-      const saved=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...latest,yamatoEstimates:merged})});
+      const saved=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({yamatoEstimates:merged})});
       if(!saved.ok)throw new Error('保存できませんでした。');
       setRecords(merged);setEstimate(item);setDirty(false);setMessage('保存しました。');
     }catch(e:any){setMessage(`⚠ ${String(e?.message||e)}`)}finally{setSaving(false)}

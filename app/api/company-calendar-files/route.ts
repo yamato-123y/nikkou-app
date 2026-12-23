@@ -1,3 +1,5 @@
+export const dynamic = 'force-dynamic';
+import { requireRole, failure } from '@/app/lib/server-auth';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
@@ -26,6 +28,7 @@ const safeSegment = (value: string) =>
     .slice(0, 80);
 
 export async function POST(req: NextRequest) {
+  try { await requireRole(req, ['admin']); } catch (e) { return failure(e); }
   try {
     const formData = await req.formData();
     const cycle = String(formData.get('cycle') || '').trim();
@@ -76,6 +79,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
+  try { await requireRole(req, ['admin', 'viewer']); } catch (e) { return failure(e); }
   try {
     const path = String(req.nextUrl.searchParams.get('path') || '').trim();
     if (!path || !path.startsWith('company-calendars/')) {

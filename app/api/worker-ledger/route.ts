@@ -1,3 +1,4 @@
+export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { assertAdmin, supabaseRest } from './_lib';
 
@@ -11,7 +12,7 @@ const readJson = async (response: Response) => response.json().catch(() => []);
 
 export async function GET(request: Request) {
   try {
-    assertAdmin(request);
+    await assertAdmin(request);
     const url = new URL(request.url);
     const worker = String(url.searchParams.get('worker') || '').trim();
     const suffix = worker ? `&worker_name=eq.${encodeURIComponent(worker)}` : '';
@@ -36,7 +37,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    assertAdmin(request);
+    await assertAdmin(request);
     const body = await request.json();
     const action = String(body?.action || '');
 

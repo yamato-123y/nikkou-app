@@ -224,7 +224,7 @@ export default function ScheduleEditor({ locations, workers, onClose }: { locati
       const latest=await r.json();
       if(!latest||typeof latest!=='object'||Array.isArray(latest))throw new Error('保存できませんでした');
       const schedules={...(latest.constructionSchedules || {}),[location]:{...plan,updatedAt:new Date().toISOString()}};
-      const saved=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...latest,constructionSchedules:schedules})});
+      const saved=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({constructionSchedules:schedules})});
       if(!saved.ok)throw new Error('保存に失敗しました');
       setSavedPlans(schedules);setDirty(false);setMessage('保存しました');
     } catch(e:any){setMessage(`${e?.message||'保存に失敗しました'}。変更は画面に残っています。`)}

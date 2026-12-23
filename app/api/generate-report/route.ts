@@ -1,6 +1,8 @@
+import { requireRole, failure } from '@/app/lib/server-auth';
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(req: NextRequest) {
+  try { await requireRole(req, ['reporter']); } catch (e) { return failure(e); }
   try {
     const { audioText, siteName, manager, workers, photoUrl } = await req.json();
 

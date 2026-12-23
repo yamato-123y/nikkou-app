@@ -1,112 +1,51 @@
-import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-const supabaseKey =
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-  '';
-
-const supabase = createClient(supabaseUrl, supabaseKey);
-
-// ★ Supabaseに現在残しているkeyと必ず同じ文字にする
-const SETTINGS_KEY = 'app_settings';
-
-export async function GET() {
-  try {
-    const { data, error } = await supabase
-      .from('settings')
-      .select('value')
-      .eq('key', SETTINGS_KEY)
-      .maybeSingle();
-
-    if (error) {
-      console.error('GET settings error:', error);
-      return NextResponse.json({}, { status: 500 });
-    }
-
-    if (!data) {
-      return NextResponse.json({});
-    }
-
-    const settingsData =
-      typeof data.value === 'object'
-        ? data.value
-        : JSON.parse(data.value || '{}');
-
-    return NextResponse.json(settingsData);
-  } catch (err) {
-    console.error('GET settings exception:', err);
-    return NextResponse.json({}, { status: 500 });
-  }
+import { AuthError, checked, db, failure, getSettings, requireRole, response } from '../../lib/server-auth';
+export const dynamic='force-dynamic';
+// 原価サマリー、日報の単価スナップショット、マスタ・お知らせに必要な既存キー。
+const DAILY_KEYS='companyCalendars companyMachines costOverrides customExtraExpenses customSubcontractors dailyAnnouncements disposalLocations disposalOverrides fuelUnitPrices ishikawaAttach ishikawaHeavy ishikawaLeaseVendors ishikawaOther jobTypes leaseAttach leaseHeavy leaseOther leaseVendors leases locations managers masterAnnouncements scrapLocations subcontractorDetailOverrides subcontractors vehicles workers'.split(' ');
+function visibleToReporter(settings:any,name:string){
+  const subset=Object.fromEntries(DAILY_KEYS.filter(k=>Object.prototype.hasOwnProperty.call(settings,k)).map(k=>[k,settings[k]]));
+  if(Array.isArray(subset.workers)) subset.workers=subset.workers.map((w:any)=>typeof w==='string'?w:Object.fromEntries(['name','price','shiftHours','calendarType','retirementDate','hireDate'].filter(k=>Object.prototype.hasOwnProperty.call(w||{},k)).map(k=>[k,w[k]])));
+  if(Array.isArray(subset.dailyAnnouncements)) subset.dailyAnnouncements=subset.dailyAnnouncements.filter((n:any)=>n?.audience!=='selected'||!Array.isArray(n.targetReporters)||!n.targetReporters.length||n.targetReporters.includes(name));
+  return subset;
 }
-
-export async function POST(request: Request) {
-  try {
-    const newSettings = await request.json();
-
-    // 現在の設定を取得
-    const { data: existingData, error: readError } = await supabase
-      .from('settings')
-      .select('value')
-      .eq('key', SETTINGS_KEY)
-      .maybeSingle();
-
-    if (readError) {
-      console.error('POST settings read error:', readError);
-      return NextResponse.json(
-        { success: false, error: readError.message },
-        { status: 500 }
-      );
+export async function GET(req:Request){
+  try{
+    const session=await requireRole(req,['admin','viewer','reporter']);
+    const settings=await getSettings();
+    return response(session.role==='reporter'?visibleToReporter(settings,session.name):settings);
+  }catch(e){return failure(e);}
+}
+export async function POST(req:Request){
+  try{
+    const session=await requireRole(req,['admin','viewer','reporter']);
+    const body=await req.json();
+    if(!body||typeof body!=='object'||Array.isArray(body))throw new AuthError(400,'設定が不正です。');
+    const d=db();
+    const row=checked(await d.from('settings').select('value').eq('key','app_settings').maybeSingle());
+    if(!row)throw new AuthError(409,'設定が見つかりません。管理者に確認してください。');
+    const current=typeof row.value==='string'?JSON.parse(row.value):row.value||{};
+    let next:any;
+    if(session.role==='reporter'){
+      if(body.action!=='ackAnnouncement')throw new AuthError(403,'設定の変更は管理者のみ可能です。');
+      const list=Array.isArray(current.dailyAnnouncements)?current.dailyAnnouncements:[];
+      const item=list.find((n:any)=>String(n?.id||'')===String(body.announcementId||''));
+      if(!item||(item.audience==='selected'&&Array.isArray(item.targetReporters)&&item.targetReporters.length&&!item.targetReporters.includes(session.name)))throw new AuthError(403,'対象のお知らせがありません。');
+      const acks=Array.isArray(item.acknowledgements)?item.acknowledgements:[];
+      if(acks.some((x:any)=>x?.reporter===session.name))return response({success:true});
+      next={...current,dailyAnnouncements:list.map((n:any)=>n===item?{...n,acknowledgements:[...acks,{reporter:session.name,acknowledgedAt:new Date().toISOString()}]}:n)};
+    } else if(session.role==='viewer'){
+      // 既存の社長モードPCの見積書と工程表編集だけを明示的に維持する。
+      const keys=Object.keys(body);
+      if(!keys.length||keys.some(k=>!['yamatoEstimates','constructionSchedules'].includes(k)))throw new AuthError(403,'この設定の変更は管理者のみ可能です。');
+      next={...current,...body};
+    } else next={...current,...body};
+    if(session.role==='admin'){
+      checked(await d.from('settings').upsert({key:'app_settings',value:next},{onConflict:'key'}));
+    }else{
+      // 職長の既読・社長の限定変更が同時に別データを消さないよう比較更新。
+      const result=checked(await d.from('settings').update({value:next}).eq('key','app_settings').eq('value',typeof row.value==='string'?row.value:JSON.stringify(row.value)).select('key'));
+      if(!result?.length)throw new AuthError(409,'別の変更がありました。再度操作してください。');
     }
-
-    let currentSettings: any = {};
-
-    if (existingData?.value) {
-      currentSettings =
-        typeof existingData.value === 'object'
-          ? existingData.value
-          : JSON.parse(existingData.value || '{}');
-    }
-
-    // 今まで通り、既存設定を残しながら上書き
-    const mergedSettings = {
-      ...currentSettings,
-      ...newSettings,
-    };
-
-    // ★ DELETE → INSERT はしない
-    // keyがあればUPDATE、なければINSERT
-    const { error: saveError } = await supabase
-      .from('settings')
-      .upsert(
-        {
-          key: SETTINGS_KEY,
-          value: mergedSettings,
-        },
-        {
-          onConflict: 'key',
-        }
-      );
-
-    if (saveError) {
-      console.error('POST settings save error:', saveError);
-      return NextResponse.json(
-        { success: false, error: saveError.message },
-        { status: 500 }
-      );
-    }
-
-    return NextResponse.json({ success: true });
-  } catch (err: any) {
-    console.error('POST settings exception:', err);
-
-    return NextResponse.json(
-      {
-        success: false,
-        error: err?.message || '設定の保存に失敗しました。',
-      },
-      { status: 500 }
-    );
-  }
+    return response({success:true});
+  }catch(e){return failure(e);}
 }

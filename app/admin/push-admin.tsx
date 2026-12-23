@@ -9,13 +9,7 @@ const TEMPLATES = [
 ];
 type History = { id: number; created_at: string; recipients: string[]; message: string; success_count: number; failure_count: number };
 export default function PushAdmin({ onClose, workers = [] }: { onClose: () => void; workers?: any[] }) {
-  const today = new Date().toLocaleDateString('sv-SE');
-  // 通知先の登録情報は削除せず、退職日を過ぎた人だけ送信画面から非表示にする。
-  const PEOPLE = BASE_PEOPLE.filter(name => {
-    const worker = workers.find((w: any) => String(w?.name || '').trim() === name);
-    const retirementDate = String(worker?.retirementDate || '');
-    return !(/^\d{4}-\d{2}-\d{2}$/.test(retirementDate) && retirementDate < today);
-  });
+  const [PEOPLE,setPeople]=useState<string[]>([]);
   const [key, setKey] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const [message, setMessage] = useState(TEMPLATES[0]);
@@ -31,7 +25,7 @@ export default function PushAdmin({ onClose, workers = [] }: { onClose: () => vo
       const res = await fetch('/api/push/admin', { headers: headers(), cache: 'no-store' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '接続できませんでした。');
-      setCounts(data.counts || {}); setHistory(data.history || []); setInfo('通知先と履歴を読み込みました。');
+      setPeople(data.people||[]); setSelected(old=>old.filter(n=>(data.people||[]).includes(n))); setCounts(data.counts || {}); setHistory(data.history || []); setInfo('通知先と履歴を読み込みました。');
     } catch (e: any) { setInfo(e.message); } finally { setBusy(false); }
   };
   const send = async () => {
