@@ -4,6 +4,7 @@ import { cleanMiscExpenses, emptyMiscExpense, miscFields, miscText, miscTotal, r
 import { isTripSite, hasTripReportData } from './lib/trip-site';
 import PushOptIn from './components/push-opt-in';
 import ReporterLogin, {readSession,logoutSession} from './components/login-gate';
+import ReporterMyPage, {type ReporterView} from './components/reporter-mypage';
 
 const dailyFetch=(url:string,init:RequestInit={})=>fetch(url,{...init,headers:{...Object.fromEntries(new Headers(init.headers).entries()),'x-yamato-mode':'reporter'}});
 
@@ -83,12 +84,24 @@ export default function Home(){
   },[]);
   if(identity===undefined)return <div className="p-6 text-center">ログイン状態を確認中…</div>;
   if(!identity)return <>{problem&&<p className="text-center p-3 text-sm text-rose-700">{problem}</p>}<ReporterLogin onLogin={name=>{setProblem('');setIdentity(name);}}/></>;
-  return <DailyForm key={identity} identity={identity} onLogout={async()=>{try{await logoutSession('reporter');setIdentity(null);}catch(e:any){alert(e.message);}}}/>;
+  return <ReporterWorkspace key={identity} identity={identity} onLogout={async()=>{try{await logoutSession('reporter');setIdentity(null);}catch(e:any){alert(e.message);}}}/>;
 }
-function DailyForm({identity,onLogout}:{identity:string;onLogout:()=>void}) {
+function ReporterWorkspace({identity,onLogout}:{identity:string;onLogout:()=>void}){
+  const [view,setView]=useState<ReporterView>('home');
+  const [formOpened,setFormOpened]=useState(false);
+  const navigate=(next:ReporterView)=>{if(next==='daily'||next==='cost')setFormOpened(true);setView(next);window.scrollTo({top:0,behavior:'auto'});};
+  return <>
+    {(view==='home'||view==='history'||view==='devices')&&<ReporterMyPage key={view} identity={identity} view={view} onView={navigate} onLogout={onLogout}/>}
+    {formOpened&&<DailyForm identity={identity} view={view} onBack={()=>navigate('home')} onLogout={onLogout}/>}
+  </>;
+}
+function DailyForm({identity,view,onBack,onLogout}:{identity:string;view:ReporterView;onBack:()=>void;onLogout:()=>void}) {
   const [settings, setSettings] = useState<any>({});
   const [reports, setReports] = useState<any[]>([]);
   const [showCostSummaryModal, setShowCostSummaryModal] = useState(false);
+  const [costLocation,setCostLocation]=useState('');
+  const [dataLoading,setDataLoading]=useState(true),[dataError,setDataError]=useState('');
+  const [dataRetry,setDataRetry]=useState(0);
 
   const [date, setDate] = useState(() => {
     const now = new Date();
@@ -286,16 +299,22 @@ function DailyForm({identity,onLogout}:{identity:string;onLogout:()=>void}) {
   useEffect(()=>{setReporter(identity);setIsReporterEditing(false);},[identity]);
 
   useEffect(() => {
+    if(view!=='daily'&&view!=='cost')return;
+    const controller=new AbortController();
+    setDataLoading(true);setDataError('');setShowCostSummaryModal(false);
     Promise.all([
-      dailyFetch('/api/settings', { cache: 'no-store' }).then(res => {if(!res.ok)throw new Error('設定の取得に失敗しました');return res.json();}),
-      dailyFetch('/api/reports', { cache: 'no-store' }).then(res => {if(!res.ok)throw new Error('日報の取得に失敗しました');return res.json();})
+      dailyFetch('/api/settings', { cache: 'no-store',signal:controller.signal }).then(res => {if(!res.ok)throw new Error('設定の取得に失敗しました');return res.json();}),
+      dailyFetch('/api/reports', { cache: 'no-store',signal:controller.signal }).then(res => {if(!res.ok)throw new Error('日報の取得に失敗しました');return res.json();})
     ])
       .then(([settingsData, reportsData]) => {
+        if(controller.signal.aborted)return;
         setSettings(settingsData || {});
         setReports(Array.isArray(reportsData) ? reportsData : []);
       })
-      .catch(err => console.error(err));
-  }, []);
+      .catch(err => {if(!controller.signal.aborted){console.error(err);setDataError('データを取得できませんでした。再読み込みしてください。');}})
+      .finally(()=>{if(!controller.signal.aborted)setDataLoading(false);});
+    return()=>controller.abort();
+  }, [view,dataRetry]);
 
   useEffect(() => {
     loadSitePhotos(location);
@@ -1055,8 +1074,9 @@ function DailyForm({identity,onLogout}:{identity:string;onLogout:()=>void}) {
     };
   };
 
-  const selectedLocationCostSummary = location
-    ? calculateLocationCostSummary(location)
+  const costTarget=view==='cost'?costLocation:location;
+  const selectedLocationCostSummary = costTarget
+    ? calculateLocationCostSummary(costTarget)
     : null;
 
   // 「日報を送信する」ボタンを押したときは、直接送信せず確認モーダルを開く
@@ -1222,7 +1242,7 @@ function DailyForm({identity,onLogout}:{identity:string;onLogout:()=>void}) {
 
   const handleFinish = () => {
     setShowSuccessModal(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    onBack();
   };
 
   const normalizeReportForCopy = (r: any) => {
@@ -1720,13 +1740,143 @@ function DailyForm({identity,onLogout}:{identity:string;onLogout:()=>void}) {
     .sort((a: any, b: any) => String(b?.createdAt || '').localeCompare(String(a?.createdAt || '')));
   const activeAnnouncementCount = manualAnnouncements.length + automaticAnnouncements.length;
 
+  const costModal = (showCostSummaryModal && costTarget && selectedLocationCostSummary && (
+        <div
+          className="fixed inset-0 z-[90] bg-slate-950/55 backdrop-blur-sm flex items-center justify-center p-3 md:p-6"
+          onClick={() => setShowCostSummaryModal(false)}
+        >
+          <div
+            className="w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-white rounded-[28px] shadow-2xl border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-5 md:px-7 py-5 rounded-t-[28px]">
+              <div className="flex items-start gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-black text-orange-600">現場原価の確認</div>
+                  <h3 className="text-xl md:text-2xl font-black text-slate-950 mt-1 break-words">
+                    {costTarget}
+                  </h3>
+                  <div className="text-xs md:text-sm text-slate-400 font-bold mt-1">
+                    保存済み日報 {selectedLocationCostSummary.reportCount}件を集計
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowCostSummaryModal(false)}
+                  className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-black shrink-0"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 md:p-7 space-y-5">
+              {/* 上部3項目 */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4">
+                  <div className="text-sm font-bold text-slate-500">請負金額</div>
+                  <div className="text-2xl md:text-3xl font-black text-slate-950 mt-1">
+                    ¥{Math.round(selectedLocationCostSummary.contractPrice).toLocaleString('ja-JP')}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-orange-50 border border-orange-200 p-4">
+                  <div className="text-sm font-bold text-orange-700">現在までの経費</div>
+                  <div className="text-2xl md:text-3xl font-black text-orange-700 mt-1">
+                    ¥{Math.round(selectedLocationCostSummary.total).toLocaleString('ja-JP')}
+                  </div>
+                </div>
+
+                <div className={`rounded-2xl border p-4 ${
+                  selectedLocationCostSummary.remaining >= 0
+                    ? 'bg-emerald-50 border-emerald-200'
+                    : 'bg-rose-50 border-rose-200'
+                }`}>
+                  <div className={`text-sm font-bold ${
+                    selectedLocationCostSummary.remaining >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                  }`}>
+                    残りの金額
+                  </div>
+                  <div className={`text-2xl md:text-3xl font-black mt-1 ${
+                    selectedLocationCostSummary.remaining >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                  }`}>
+                    {selectedLocationCostSummary.remaining < 0 ? '▲ ' : ''}
+                    ¥{Math.abs(Math.round(selectedLocationCostSummary.remaining)).toLocaleString('ja-JP')}
+                  </div>
+                </div>
+              </div>
+
+              {/* 経費内訳 */}
+              <div className="rounded-2xl border border-slate-200 overflow-hidden">
+                <div className="bg-slate-900 text-white px-5 py-3 font-black text-lg">
+                  経費の内訳
+                </div>
+
+                <div className="divide-y divide-slate-100">
+                  {[
+                    ['人件費', selectedLocationCostSummary.labor],
+                    ['外注費', selectedLocationCostSummary.subcontractor],
+                    ['リース', selectedLocationCostSummary.lease],
+                    ['自社重機', selectedLocationCostSummary.ownMachine],
+                    ['車両', selectedLocationCostSummary.vehicle],
+                    ['処分費用', selectedLocationCostSummary.disposal],
+                    ['燃料費', selectedLocationCostSummary.fuelAndRegular],
+                    ['ETC', selectedLocationCostSummary.etc],
+                    ['駐車場', selectedLocationCostSummary.parking],
+                    ['その他経費', selectedLocationCostSummary.other + selectedLocationCostSummary.extra]
+                  ].map(([label, amount]: any) => (
+                    <div key={label} className="flex items-center justify-between gap-4 px-5 py-3.5">
+                      <span className="text-base font-bold text-slate-700">{label}</span>
+                      <span className="text-lg font-black text-slate-950">
+                        ¥{Math.round(Number(amount || 0)).toLocaleString('ja-JP')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between gap-4 px-5 py-4 bg-orange-50 border-t-2 border-orange-200">
+                  <span className="text-lg font-black text-orange-800">使用した経費 合計</span>
+                  <span className="text-2xl font-black text-orange-700">
+                    ¥{Math.round(selectedLocationCostSummary.total).toLocaleString('ja-JP')}
+                  </span>
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-slate-50 border border-slate-200 px-4 py-3 text-xs md:text-sm font-bold text-slate-500 leading-relaxed">
+                ※ 金額は保存済みの日報と管理画面で確定・上書きされた金額をもとに集計しています。<br />
+                ※ 今入力している未送信の日報内容は、まだこの金額には含まれません。<br />
+                ※ 人件費などの単価は表示せず、項目ごとの合計金額のみ表示しています。
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowCostSummaryModal(false)}
+                className="w-full rounded-2xl bg-slate-900 hover:bg-slate-800 text-white py-4 font-black text-lg"
+              >
+                閉じる
+              </button>
+            </div>
+          </div>
+        </div>
+      ));
+  if(view==='cost')return <main className="p-4 max-w-xl mx-auto space-y-5 min-h-screen bg-slate-100 text-slate-900">
+    <header className="bg-slate-900 text-white rounded-2xl p-5 space-y-2"><h1 className="text-2xl font-black">現場原価・残額確認</h1><button type="button" onClick={onBack} className="underline text-base font-bold">← マイページへ戻る</button></header>
+    <section className="bg-white border rounded-2xl p-5 space-y-4">
+      {dataLoading?<p role="status">データを読み込み中です。しばらくお待ちください。</p>:dataError?<div role="alert" className="text-rose-700">{dataError}<button type="button" onClick={()=>setDataRetry(v=>v+1)} className="block underline mt-2 font-bold">再読み込み</button></div>:<>
+        <label className="block text-lg font-bold">現場を選択<select className="block w-full border-2 rounded-xl p-4 mt-2 bg-white text-lg" value={costLocation} onChange={e=>setCostLocation(e.target.value)}><option value="">現場を選択してください</option>{(settings.locations||[]).filter((l:any)=>typeof l==='string'||!l?.isFinished).map((l:any)=>{const n=typeof l==='string'?l:l?.name;return n?<option key={n} value={n}>{n}</option>:null;})}</select></label>
+        <button type="button" disabled={!costLocation||!(settings.locations||[]).some((l:any)=>(typeof l==='string'?l:l?.name)===costLocation)} onClick={()=>setShowCostSummaryModal(true)} className="w-full bg-slate-900 text-white rounded-xl p-4 text-lg font-bold disabled:opacity-40">現在の原価・残額を見る</button>
+      </>}
+    </section>{costModal}
+  </main>;
+  if(view!=='daily')return null;
   return (
     <div className="p-4 max-w-xl mx-auto space-y-6 font-sans pb-32 bg-slate-100 min-h-screen text-slate-950 relative text-base">
 
       {/* ヘッダー */}
       <div className="bg-[#1e293b] text-white p-6 rounded-2xl text-center shadow-md">
         <h1 className="text-2xl font-black">📱 現場日報入力</h1>
-        <p className="text-sm text-slate-300 mt-1">株式会社大和</p><button type="button" onClick={onLogout} className="mt-2 text-xs underline">ログアウト（報告者変更）</button>
+        <p className="text-sm text-slate-300 mt-1">株式会社大和</p><button type="button" disabled={isSubmitting} onClick={onBack} className="mt-3 rounded-xl bg-white/15 px-4 py-3 font-bold text-base disabled:opacity-50">← マイページへ戻る</button><button type="button" onClick={onLogout} className="block mx-auto mt-2 text-xs underline">ログアウト（報告者変更）</button>
       </div>
 
       {activeAnnouncementCount > 0 && (
@@ -1985,127 +2135,7 @@ function DailyForm({identity,onLogout}:{identity:string;onLogout:()=>void}) {
         </div>
       )}
 
-      {/* 現場別 現在原価・残額ポップアップ */}
-      {showCostSummaryModal && location && selectedLocationCostSummary && (
-        <div
-          className="fixed inset-0 z-[90] bg-slate-950/55 backdrop-blur-sm flex items-center justify-center p-3 md:p-6"
-          onClick={() => setShowCostSummaryModal(false)}
-        >
-          <div
-            className="w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-white rounded-[28px] shadow-2xl border border-slate-200"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-5 md:px-7 py-5 rounded-t-[28px]">
-              <div className="flex items-start gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-black text-orange-600">現場原価の確認</div>
-                  <h3 className="text-xl md:text-2xl font-black text-slate-950 mt-1 break-words">
-                    {location}
-                  </h3>
-                  <div className="text-xs md:text-sm text-slate-400 font-bold mt-1">
-                    保存済み日報 {selectedLocationCostSummary.reportCount}件を集計
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowCostSummaryModal(false)}
-                  className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-black shrink-0"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-
-            <div className="p-4 md:p-7 space-y-5">
-              {/* 上部3項目 */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4">
-                  <div className="text-sm font-bold text-slate-500">請負金額</div>
-                  <div className="text-2xl md:text-3xl font-black text-slate-950 mt-1">
-                    ¥{Math.round(selectedLocationCostSummary.contractPrice).toLocaleString('ja-JP')}
-                  </div>
-                </div>
-
-                <div className="rounded-2xl bg-orange-50 border border-orange-200 p-4">
-                  <div className="text-sm font-bold text-orange-700">現在までの経費</div>
-                  <div className="text-2xl md:text-3xl font-black text-orange-700 mt-1">
-                    ¥{Math.round(selectedLocationCostSummary.total).toLocaleString('ja-JP')}
-                  </div>
-                </div>
-
-                <div className={`rounded-2xl border p-4 ${
-                  selectedLocationCostSummary.remaining >= 0
-                    ? 'bg-emerald-50 border-emerald-200'
-                    : 'bg-rose-50 border-rose-200'
-                }`}>
-                  <div className={`text-sm font-bold ${
-                    selectedLocationCostSummary.remaining >= 0 ? 'text-emerald-700' : 'text-rose-700'
-                  }`}>
-                    残りの金額
-                  </div>
-                  <div className={`text-2xl md:text-3xl font-black mt-1 ${
-                    selectedLocationCostSummary.remaining >= 0 ? 'text-emerald-700' : 'text-rose-700'
-                  }`}>
-                    {selectedLocationCostSummary.remaining < 0 ? '▲ ' : ''}
-                    ¥{Math.abs(Math.round(selectedLocationCostSummary.remaining)).toLocaleString('ja-JP')}
-                  </div>
-                </div>
-              </div>
-
-              {/* 経費内訳 */}
-              <div className="rounded-2xl border border-slate-200 overflow-hidden">
-                <div className="bg-slate-900 text-white px-5 py-3 font-black text-lg">
-                  経費の内訳
-                </div>
-
-                <div className="divide-y divide-slate-100">
-                  {[
-                    ['人件費', selectedLocationCostSummary.labor],
-                    ['外注費', selectedLocationCostSummary.subcontractor],
-                    ['リース', selectedLocationCostSummary.lease],
-                    ['自社重機', selectedLocationCostSummary.ownMachine],
-                    ['車両', selectedLocationCostSummary.vehicle],
-                    ['処分費用', selectedLocationCostSummary.disposal],
-                    ['燃料費', selectedLocationCostSummary.fuelAndRegular],
-                    ['ETC', selectedLocationCostSummary.etc],
-                    ['駐車場', selectedLocationCostSummary.parking],
-                    ['その他経費', selectedLocationCostSummary.other + selectedLocationCostSummary.extra]
-                  ].map(([label, amount]: any) => (
-                    <div key={label} className="flex items-center justify-between gap-4 px-5 py-3.5">
-                      <span className="text-base font-bold text-slate-700">{label}</span>
-                      <span className="text-lg font-black text-slate-950">
-                        ¥{Math.round(Number(amount || 0)).toLocaleString('ja-JP')}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex items-center justify-between gap-4 px-5 py-4 bg-orange-50 border-t-2 border-orange-200">
-                  <span className="text-lg font-black text-orange-800">使用した経費 合計</span>
-                  <span className="text-2xl font-black text-orange-700">
-                    ¥{Math.round(selectedLocationCostSummary.total).toLocaleString('ja-JP')}
-                  </span>
-                </div>
-              </div>
-
-              <div className="rounded-2xl bg-slate-50 border border-slate-200 px-4 py-3 text-xs md:text-sm font-bold text-slate-500 leading-relaxed">
-                ※ 金額は保存済みの日報と管理画面で確定・上書きされた金額をもとに集計しています。<br />
-                ※ 今入力している未送信の日報内容は、まだこの金額には含まれません。<br />
-                ※ 人件費などの単価は表示せず、項目ごとの合計金額のみ表示しています。
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowCostSummaryModal(false)}
-                className="w-full rounded-2xl bg-slate-900 hover:bg-slate-800 text-white py-4 font-black text-lg"
-              >
-                閉じる
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {costModal}
 
       {showConfirmModal && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50 overflow-y-auto">
@@ -2327,6 +2357,7 @@ function DailyForm({identity,onLogout}:{identity:string;onLogout:()=>void}) {
                <button
                  type="button"
                  onClick={() => setShowCostSummaryModal(true)}
+                 disabled={dataLoading||!!dataError}
                  className="mt-3 w-full rounded-2xl bg-slate-900 hover:bg-slate-800 text-white px-4 py-4 font-black text-base md:text-lg shadow-sm flex items-center justify-center gap-2 transition"
                >
                  💰 現在の原価・残額を見る
