@@ -116,8 +116,6 @@ function DailyForm({identity,view,onBack,onLogout}:{identity:string;view:Reporte
   // この端末の報告者。初回に選択し、以後は localStorage に記憶する。
   const [reporter, setReporter] = useState(identity);
   const [isReporterEditing, setIsReporterEditing] = useState(false);
-  const [showMoreAnnouncements, setShowMoreAnnouncements] = useState(false);
-  const [announcementAckSavingId, setAnnouncementAckSavingId] = useState<string | null>(null);
   const [selectedWorkers, setSelectedWorkers] = useState<string[]>([]);
   const [workerOvertimeHours, setWorkerOvertimeHours] = useState<{[key: string]: number}>({});
   const [workerHalfDay, setWorkerHalfDay] = useState<{[key: string]: boolean}>({});
@@ -1658,88 +1656,6 @@ function DailyForm({identity,view,onBack,onLogout}:{identity:string;view:Reporte
     }
   };
 
-  const getAnnouncementAcknowledgements = (announcement: any) =>
-    Array.isArray(announcement?.acknowledgements)
-      ? announcement.acknowledgements.filter((x: any) => x?.reporter)
-      : [];
-
-  const isAnnouncementAcknowledgedByCurrentReporter = (announcement: any) => {
-    const currentReporter = identity;
-    if (!currentReporter) return false;
-    return getAnnouncementAcknowledgements(announcement).some(
-      (x: any) => String(x?.reporter || '').trim() === currentReporter
-    );
-  };
-
-  const acknowledgeDailyAnnouncement = async (announcement: any) => {
-    const announcementId = String(announcement?.id || '').trim();
-    const currentReporter = identity;
-    if (!announcementId || !currentReporter || announcementAckSavingId) return;
-    if (isAnnouncementAcknowledgedByCurrentReporter(announcement)) return;
-
-    try {
-      setAnnouncementAckSavingId(announcementId);
-      const latestRes = await dailyFetch('/api/settings', { cache: 'no-store' });
-      if (!latestRes.ok) throw new Error('最新設定の取得に失敗しました');
-      const latestSettings = await latestRes.json();
-      const latestAnnouncements = Array.isArray(latestSettings?.dailyAnnouncements)
-        ? latestSettings.dailyAnnouncements
-        : [];
-      const targetExists = latestAnnouncements.some((n: any) => String(n?.id || '') === announcementId);
-      if (!targetExists) {
-        alert('このお知らせはすでに削除されています。');
-        setSettings(latestSettings || {});
-        return;
-      }
-
-      const acknowledgedAt = new Date().toISOString();
-      const nextAnnouncements = latestAnnouncements.map((n: any) => {
-        if (String(n?.id || '') !== announcementId) return n;
-        const currentAcks = Array.isArray(n?.acknowledgements) ? n.acknowledgements : [];
-        if (currentAcks.some((x: any) => String(x?.reporter || '').trim() === currentReporter)) return n;
-        return {
-          ...n,
-          acknowledgements: [...currentAcks, { reporter: currentReporter, acknowledgedAt }]
-        };
-      });
-
-      const newData = { ...latestSettings, dailyAnnouncements: nextAnnouncements };
-      const saveRes = await dailyFetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({action:'ackAnnouncement',announcementId})
-      });
-      if (!saveRes.ok) throw new Error('確認状態の保存に失敗しました');
-      setSettings(newData);
-    } catch (e) {
-      console.error(e);
-      alert('お知らせの確認状態を保存できませんでした。');
-    } finally {
-      setAnnouncementAckSavingId(null);
-    }
-  };
-
-  const announcementToday = new Date().toLocaleDateString('sv-SE');
-  const isManualAnnouncementForCurrentReporter = (n: any) => {
-    const targets = Array.isArray(n?.targetReporters)
-      ? n.targetReporters.map((x: any) => String(x || '').trim()).filter(Boolean)
-      : [];
-    // 既存のお知らせには対象指定がないため、従来どおり全員向けとして扱う。
-    if (n?.audience !== 'selected' || targets.length === 0) return true;
-    return targets.includes(identity);
-  };
-  const manualAnnouncements = (Array.isArray(settings.dailyAnnouncements) ? settings.dailyAnnouncements : [])
-    .filter((n: any) => (!n?.startDate || n.startDate <= announcementToday) && (!n?.endDate || n.endDate >= announcementToday))
-    .filter((n: any) => isManualAnnouncementForCurrentReporter(n))
-    .sort((a: any, b: any) => String(b?.createdAt || '').localeCompare(String(a?.createdAt || '')));
-  const automaticAnnouncements = (Array.isArray(settings.masterAnnouncements) ? settings.masterAnnouncements : [])
-    .filter((n: any) => (!n?.startDate || n.startDate <= announcementToday) && (!n?.endDate || n.endDate >= announcementToday))
-    .sort((a: any, b: any) => String(b?.createdAt || '').localeCompare(String(a?.createdAt || '')));
-  const primaryAnnouncements = [manualAnnouncements[0], automaticAnnouncements[0]].filter(Boolean);
-  const extraAnnouncements = [...manualAnnouncements.slice(1), ...automaticAnnouncements.slice(1)]
-    .sort((a: any, b: any) => String(b?.createdAt || '').localeCompare(String(a?.createdAt || '')));
-  const activeAnnouncementCount = manualAnnouncements.length + automaticAnnouncements.length;
-
   const costModal = (showCostSummaryModal && costTarget && selectedLocationCostSummary && (
         <div
           className="fixed inset-0 z-[90] bg-slate-950/55 backdrop-blur-sm flex items-center justify-center p-3 md:p-6"
@@ -1878,82 +1794,6 @@ function DailyForm({identity,view,onBack,onLogout}:{identity:string;view:Reporte
         <h1 className="text-2xl font-black">📱 現場日報入力</h1>
         <p className="text-sm text-slate-300 mt-1">株式会社大和</p><button type="button" disabled={isSubmitting} onClick={onBack} className="mt-3 rounded-xl bg-white/15 px-4 py-3 font-bold text-base disabled:opacity-50">← マイページへ戻る</button><button type="button" onClick={onLogout} className="block mx-auto mt-2 text-xs underline">ログアウト（報告者変更）</button>
       </div>
-
-      {activeAnnouncementCount > 0 && (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between px-1">
-            <div className="font-black text-slate-900">📢 お知らせ・新着情報</div>
-            <div className="rounded-full bg-rose-600 px-2.5 py-1 text-xs font-black text-white">{activeAnnouncementCount}件</div>
-          </div>
-          {primaryAnnouncements.map((n: any) => {
-            const important = n?.priority === 'important';
-            const isMaster = n?.type === 'master';
-            return (
-              <div key={n.id || `${n.title}-${n.createdAt}`} className={`rounded-2xl border-2 p-4 shadow-sm ${important ? 'border-rose-300 bg-rose-50' : isMaster ? 'border-emerald-300 bg-emerald-50' : 'border-blue-300 bg-blue-50'}`}>
-                <div className="mb-1 text-[11px] font-black tracking-wide text-slate-500">{isMaster ? '🆕 自動お知らせ' : '📢 管理者からのお知らせ'}</div>
-                <div className={`font-black text-base ${important ? 'text-rose-900' : isMaster ? 'text-emerald-900' : 'text-blue-900'}`}>{important ? '⚠️ ' : ''}{n.title}</div>
-                <div className="mt-2 whitespace-pre-wrap text-sm font-bold leading-6 text-slate-800">{isMaster ? String(n.message || '').replace(/マスタに追加しました/g, '項目に追加しました') : n.message}</div>
-                <div className="mt-2 text-[11px] font-bold text-slate-500">表示期間：{n.startDate || '-'} ～ {n.endDate || '-'}</div>
-                {!isMaster && effectiveReporter && (() => {
-                  const acknowledged = isAnnouncementAcknowledgedByCurrentReporter(n);
-                  const saving = announcementAckSavingId === String(n?.id || '');
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => acknowledgeDailyAnnouncement(n)}
-                      disabled={acknowledged || saving}
-                      className={`mt-3 w-full rounded-xl px-4 py-2.5 text-sm font-black transition ${acknowledged ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 cursor-default' : 'bg-white text-blue-800 border-2 border-blue-300 hover:bg-blue-100 disabled:opacity-60'}`}
-                    >
-                      {saving ? '保存中…' : acknowledged ? '✓ 確認済み' : '確認しました ✓'}
-                    </button>
-                  );
-                })()}
-              </div>
-            );
-          })}
-          {extraAnnouncements.length > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={() => setShowMoreAnnouncements((v) => !v)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-black text-slate-700 shadow-sm"
-              >
-                {showMoreAnnouncements ? '▲ お知らせを閉じる' : `もっと見る ▼（あと${extraAnnouncements.length}件）`}
-              </button>
-              {showMoreAnnouncements && (
-                <div className="space-y-3">
-                  {extraAnnouncements.map((n: any) => {
-                    const important = n?.priority === 'important';
-                    const isMaster = n?.type === 'master';
-                    return (
-                      <div key={n.id || `${n.title}-${n.createdAt}`} className={`rounded-2xl border p-3.5 shadow-sm ${important ? 'border-rose-200 bg-rose-50' : isMaster ? 'border-emerald-200 bg-emerald-50' : 'border-blue-200 bg-blue-50'}`}>
-                        <div className="mb-1 text-[10px] font-black tracking-wide text-slate-500">{isMaster ? '🆕 自動お知らせ' : '📢 管理者からのお知らせ'}</div>
-                        <div className={`font-black text-sm ${important ? 'text-rose-900' : isMaster ? 'text-emerald-900' : 'text-blue-900'}`}>{important ? '⚠️ ' : ''}{n.title}</div>
-                        <div className="mt-1.5 whitespace-pre-wrap text-sm font-bold leading-6 text-slate-800">{isMaster ? String(n.message || '').replace(/マスタに追加しました/g, '項目に追加しました') : n.message}</div>
-                        <div className="mt-1.5 text-[11px] font-bold text-slate-500">表示期間：{n.startDate || '-'} ～ {n.endDate || '-'}</div>
-                        {!isMaster && effectiveReporter && (() => {
-                          const acknowledged = isAnnouncementAcknowledgedByCurrentReporter(n);
-                          const saving = announcementAckSavingId === String(n?.id || '');
-                          return (
-                            <button
-                              type="button"
-                              onClick={() => acknowledgeDailyAnnouncement(n)}
-                              disabled={acknowledged || saving}
-                              className={`mt-2.5 w-full rounded-xl px-4 py-2 text-sm font-black transition ${acknowledged ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 cursor-default' : 'bg-white text-blue-800 border-2 border-blue-300 hover:bg-blue-100 disabled:opacity-60'}`}
-                            >
-                              {saving ? '保存中…' : acknowledged ? '✓ 確認済み' : '確認しました ✓'}
-                            </button>
-                          );
-                        })()}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      )}
 
       {/* この端末の報告者：初回だけ選択し、次回以降は端末に記憶 */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">

@@ -2736,7 +2736,7 @@ export default function AdminPage() {
       const today = new Date().toLocaleDateString('sv-SE');
       const end = new Date(); end.setDate(end.getDate() + 7);
       setDailyAnnouncementDraft({ title: '', message: '', startDate: today, endDate: end.toLocaleDateString('sv-SE'), priority: 'normal', audienceMode: 'all', targetReporters: [] });
-      alert('日報入力画面へのお知らせを公開しました。');
+      alert('職長マイページへのお知らせを公開しました。');
     } catch (e) {
       console.error(e);
       alert('お知らせの公開に失敗しました。');
@@ -8611,7 +8611,7 @@ export default function AdminPage() {
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
               <div>
                 <h2 className="text-lg md:text-xl font-black text-indigo-950">📢 日報入力者へのお知らせ</h2>
-                <p className="mt-1 text-xs md:text-sm text-indigo-700">指定した期間だけ、日報入力画面の上部に表示します。マスタへ新規項目を保存した場合は7日間、自動で「新着マスタ」として表示します。</p>
+                <p className="mt-1 text-xs md:text-sm text-indigo-700">指定した期間は職長マイページの上部に表示します。マスタへ新規項目を保存した場合は従来の期間、自動で表示します。期間終了後は履歴から確認できます。</p>
               </div>
               <span className="self-start rounded-full bg-indigo-600 px-3 py-1 text-xs font-black text-white">公開中 {(settings.dailyAnnouncements || []).filter((x:any) => { const t=new Date().toLocaleDateString('sv-SE'); return (!x.startDate || x.startDate<=t) && (!x.endDate || x.endDate>=t); }).length}件</span>
             </div>
@@ -8619,7 +8619,7 @@ export default function AdminPage() {
           <div className="w-full max-w-5xl mx-auto p-4 md:p-5 space-y-3.5">
             <details className="rounded-xl border border-indigo-100 bg-indigo-50/40">
               <summary className="cursor-pointer px-3.5 py-2.5 text-sm font-black text-indigo-900">？ この機能は？</summary>
-              <div className="px-3.5 pb-3 text-sm text-slate-600">日報入力画面へ事務所からのお知らせを表示します。全員向けのほか、1人・複数人だけを対象にできます。</div>
+              <div className="px-3.5 pb-3 text-sm text-slate-600">職長マイページへ事務所からのお知らせを表示します。全員向けのほか、1人・複数人だけを対象にできます。</div>
             </details>
             <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.4fr)_minmax(220px,0.6fr)] gap-3">
               <input value={dailyAnnouncementDraft.title} onChange={(e)=>setDailyAnnouncementDraft({...dailyAnnouncementDraft,title:e.target.value})} placeholder="タイトル　例：リース項目を追加しました" className="rounded-xl border border-slate-300 bg-white px-3 py-3 font-bold text-slate-900" />
@@ -8664,7 +8664,7 @@ export default function AdminPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-3 items-end">
               <label className="text-xs font-black text-slate-600">表示開始日<input type="date" value={dailyAnnouncementDraft.startDate} onChange={(e)=>setDailyAnnouncementDraft({...dailyAnnouncementDraft,startDate:e.target.value})} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-bold" /></label>
               <label className="text-xs font-black text-slate-600">表示終了日<input type="date" value={dailyAnnouncementDraft.endDate} onChange={(e)=>setDailyAnnouncementDraft({...dailyAnnouncementDraft,endDate:e.target.value})} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-bold" /></label>
-              <button type="button" disabled={dailyAnnouncementSaving} onClick={publishDailyAnnouncement} className="h-[44px] rounded-xl bg-indigo-600 px-5 font-black text-white hover:bg-indigo-700 disabled:opacity-50">{dailyAnnouncementSaving ? '送信中...' : '📨 入力画面へ公開'}</button>
+              <button type="button" disabled={dailyAnnouncementSaving} onClick={publishDailyAnnouncement} className="h-[44px] rounded-xl bg-indigo-600 px-5 font-black text-white hover:bg-indigo-700 disabled:opacity-50">{dailyAnnouncementSaving ? '送信中...' : '📨 マイページへ公開'}</button>
             </div>
             {((settings.dailyAnnouncements || []).length > 0 || (settings.masterAnnouncements || []).length > 0) && (
               <div className="space-y-3">
@@ -8722,6 +8722,7 @@ export default function AdminPage() {
                             <div className="font-black text-slate-900">{n.title}</div>
                             <div className="mt-0.5 text-xs text-slate-500">{n.startDate} ～ {n.endDate}</div>
                             <div className="mt-1 text-sm text-slate-700 whitespace-pre-wrap">{n.message}</div>
+                            <div className="mt-2 text-xs font-bold text-emerald-700">確認済み：{(n.acknowledgements || []).map((a:any)=>a.reporter).filter(Boolean).join("・") || "まだありません"}</div>
                           </div>
                           <button type="button" onClick={()=>deleteMasterAnnouncement(n.id)} className="shrink-0 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs font-black text-rose-700">削除</button>
                         </div>
@@ -8739,6 +8740,7 @@ export default function AdminPage() {
                                   <div className="font-black text-slate-900">{n.title}</div>
                                   <div className="mt-0.5 text-xs text-slate-500">{n.startDate} ～ {n.endDate}</div>
                                   <div className="mt-1 text-sm text-slate-700 whitespace-pre-wrap">{n.message}</div>
+                                  <div className="mt-2 text-xs font-bold text-emerald-700">確認済み：{(n.acknowledgements || []).map((a:any)=>a.reporter).filter(Boolean).join("・") || "まだありません"}</div>
                                 </div>
                                 <button type="button" onClick={()=>deleteMasterAnnouncement(n.id)} className="shrink-0 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs font-black text-rose-700">削除</button>
                               </div>

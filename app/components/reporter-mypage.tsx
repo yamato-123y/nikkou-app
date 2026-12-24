@@ -1,5 +1,5 @@
 'use client';
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {readMiscExpenses,miscText} from '../lib/misc-expenses';
 
 export type ReporterView='home'|'history'|'devices'|'daily'|'cost';
@@ -54,6 +54,68 @@ async function fetchHome(params:URLSearchParams,signal?:AbortSignal){
   const r=await fetch(api+'?'+params.toString(),{cache:'no-store',signal});
   const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||'取得できませんでした。');return data;
 }
+type Notice={id:string;kind:'manual'|'master';title:string;message:string;category:string;important:boolean;createdAt:string;startDate:string;endDate:string;active:boolean;read:boolean};
+const noticeKey=(n:Notice)=>n.kind+':'+n.id;
+async function noticeRequest(init:RequestInit={}){
+  const r=await fetch('/api/settings?view=announcements',{...init,cache:'no-store',headers:{'x-yamato-mode':'reporter','Content-Type':'application/json'}});
+  const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||'お知らせを取得できませんでした。');return data;
+}
+function NoticePanel(){
+  const [notices,setNotices]=useState<Notice[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[history,setHistory]=useState(false),[opened,setOpened]=useState(''),[saving,setSaving]=useState(''),[saveError,setSaveError]=useState('');
+  const pending=useRef(''),refreshVersion=useRef(0),mounted=useRef(true);
+  const refresh=async()=>{
+    const version=++refreshVersion.current;
+    setLoading(true);setError('');
+    try{
+      const data=await noticeRequest();
+      if(mounted.current&&version===refreshVersion.current)setNotices(old=>{
+        // 取得と確認保存が競合しても、同じ通知の既読を未読へ戻さない。
+        const read=new Set(old.filter(n=>n.read).map(noticeKey));
+        return (Array.isArray(data.notices)?data.notices:[]).map((n:Notice)=>({...n,read:n.read||read.has(noticeKey(n))}));
+      });
+    }catch(e:any){if(mounted.current&&version===refreshVersion.current)setError(e.message);}
+    finally{if(mounted.current&&version===refreshVersion.current)setLoading(false);}
+  };
+  useEffect(()=>{
+    mounted.current=true;void refresh();
+    const wake=()=>{if(document.visibilityState==='visible')void refresh();};
+    window.addEventListener('focus',wake);document.addEventListener('visibilitychange',wake);
+    return()=>{mounted.current=false;refreshVersion.current++;window.removeEventListener('focus',wake);document.removeEventListener('visibilitychange',wake);};
+  },[]);
+  const markRead=async(n:Notice)=>{
+    const key=noticeKey(n);
+    if(n.read||pending.current)return;
+    pending.current=key;setSaving(key);setSaveError('');
+    try{
+      await noticeRequest({method:'POST',body:JSON.stringify({action:'ackAnnouncement',announcementId:n.id,kind:n.kind})});
+      if(mounted.current)setNotices(old=>old.map(v=>noticeKey(v)===key?{...v,read:true}:v));
+    }catch(e:any){if(mounted.current)setSaveError(e.message||'確認状態を保存できませんでした。');}
+    finally{pending.current='';if(mounted.current)setSaving('');}
+  };
+  const active=notices.filter(n=>n.active);
+  const unread=active.filter(n=>!n.read).length;
+  const ordered=[...active].sort((a,b)=>Number(b.important)-Number(a.important)||b.createdAt.localeCompare(a.createdAt));
+  const visible=history?[...notices].sort((a,b)=>b.createdAt.localeCompare(a.createdAt)):ordered.slice(0,3);
+  return <section className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3 shadow-sm" aria-label="お知らせ">
+    <div className="flex items-center justify-between flex-wrap gap-2"><h2 className="text-xl font-black">🔔 お知らせ</h2>{!loading&&!error&&<span role="status" className={'rounded-full px-3 py-1 text-sm font-bold '+(unread?'bg-rose-600 text-white':'bg-emerald-100 text-emerald-800')}>{unread?'未読 '+unread+'件':active.length?'確認済み':'新着なし'}</span>}</div>
+    <div className="flex items-center justify-between gap-2"><p className="text-sm text-slate-600">{history?'過去のお知らせを含めて表示':'タップして内容を確認'}</p><button type="button" onClick={refresh} disabled={loading} className="min-h-[44px] px-2 font-bold text-blue-800 underline disabled:opacity-50">更新</button></div>
+    {loading&&<p role="status" className="text-sm text-slate-600">お知らせを読み込み中…</p>}
+    {error&&<p role="alert" className="text-rose-700 text-sm">{error}　更新してください。</p>}
+    {!loading&&!error&&!visible.length&&<p className="text-slate-600">{history?'お知らせ履歴はありません。':'現在のお知らせはありません。'}</p>}
+    {visible.map(n=>{
+      const key=noticeKey(n),isOpen=opened===key;
+      return <article key={key} className={'rounded-xl border overflow-hidden '+(n.important?'border-rose-300 bg-rose-50':n.read?'border-slate-200 bg-slate-50':'border-amber-200 bg-amber-50')}>
+        <button type="button" aria-expanded={isOpen} disabled={!!saving&&saving!==key} onClick={()=>{setSaveError('');setOpened(isOpen?'':key);if(!isOpen)void markRead(n);}} className="w-full text-left p-3.5 space-y-2 disabled:opacity-70">
+          <div className="flex items-center flex-wrap gap-2"><span className={'rounded-md px-2 py-1 text-xs font-bold '+(n.kind==='master'?'bg-emerald-100 text-emerald-900':'bg-blue-100 text-blue-900')}>{n.kind==='master'?(n.category||'マスタ追加'):'管理からのお知らせ'}</span>{n.important&&<span className="text-xs font-bold text-rose-700">重要</span>}<span className="ml-auto text-sm text-slate-600">{n.startDate||dateTime(n.createdAt)}</span></div>
+          <div className="flex items-start gap-2">{!n.read&&<span className="mt-2 rounded-full bg-rose-600 w-2.5 h-2.5 shrink-0" aria-label="未読"/>}<span className="flex-1 font-bold text-base leading-6 break-words">{n.title}</span><span aria-hidden="true" className="text-slate-600 shrink-0">{isOpen?'▲':'▼'}</span></div>
+          <div className="text-xs font-bold text-slate-600">{!n.active?'公開期間終了　':''}{n.read?'✓ 確認済み':'未読'}</div>
+        </button>
+        {isOpen&&<div className="px-3.5 pb-4 space-y-3 border-t border-slate-200 pt-3"><p className="text-base leading-7 whitespace-pre-wrap break-words">{n.message}</p><p className="text-sm text-slate-600">表示期間：{n.startDate||'指定なし'} ～ {n.endDate||'指定なし'}</p>{saving===key?<p role="status" className="text-sm">確認状態を保存中…</p>:n.read?<p className="text-emerald-700 font-bold">✓ 確認済み</p>:<><p role="alert" className="text-sm text-rose-700">{saveError||'確認状態はまだ保存されていません。'}</p><button type="button" onClick={()=>void markRead(n)} disabled={!!saving} className="w-full rounded-xl border bg-white p-3 font-bold text-blue-800">確認状態を保存</button></>}</div>}
+      </article>;
+    })}
+    <button type="button" className="w-full min-h-[48px] rounded-xl border border-slate-200 bg-white px-3 py-3 text-base font-bold text-blue-800" onClick={()=>{setHistory(v=>!v);setOpened('');setSaveError('');}}>{history?'← 現在のお知らせに戻る':'お知らせ履歴・すべて見る'+(notices.length?'（'+notices.length+'件）':'')}</button>
+  </section>;
+}
 export default function ReporterMyPage({identity,view,onView,onLogout}:{identity:string;view:'home'|'history'|'devices';onView:(v:ReporterView)=>void;onLogout:()=>void}){
   const [reports,setReports]=useState<Report[]>([]),[devices,setDevices]=useState<Device[]>([]),[cursor,setCursor]=useState<string|null>(null),[busy,setBusy]=useState(true),[error,setError]=useState(''),[selected,setSelected]=useState<Report|null>(null);
   const [date,setDate]=useState(''),[site,setSite]=useState(''),[query,setQuery]=useState({date:'',site:''}),[retry,setRetry]=useState(0);
@@ -68,6 +130,7 @@ export default function ReporterMyPage({identity,view,onView,onLogout}:{identity
     <header className="bg-slate-900 text-white rounded-2xl p-5 space-y-2"><p className="text-sm text-slate-300">株式会社大和　現場日報</p><h1 className="text-2xl font-black">{view==='history'?'送信履歴':view==='devices'?'ログイン端末':identity+'さんのマイページ'}</h1>{view!=='home'&&<button type="button" onClick={()=>onView('home')} className="underline text-base font-bold">← マイページへ戻る</button>}</header>
     {view==='home'&&<>
       <button type="button" onClick={()=>onView('daily')} className="w-full bg-blue-700 text-white rounded-2xl px-5 py-6 text-xl font-black shadow-sm text-left">日報を作成する <span className="float-right">›</span></button>
+      <NoticePanel/>
       <div className="grid grid-cols-2 gap-3"><button type="button" className={button} onClick={()=>onView('history')}>送信履歴 <span className="float-right">›</span></button><button type="button" className={button} onClick={()=>onView('cost')}>現場原価確認 <span className="float-right">›</span></button></div>
       <div className="flex items-center justify-between"><h2 className="font-bold text-xl">最近の送信履歴</h2><button type="button" className="text-blue-700 font-bold underline" onClick={()=>onView('history')}>すべて見る</button></div>
     </>}
