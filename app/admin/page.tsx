@@ -172,53 +172,22 @@ const getCalendarCycleForDate = (dateStr: string) => {
   return m >= 11 ? `${y}-${y + 1}` : `${y - 1}-${y}`;
 };
 
-const getDayInfo = (dateStr: string) => {
-  if (!dateStr || typeof dateStr !== 'string') return { dayOfWeek: 0, isHoliday: false };
-  const parts = dateStr.split('-');
-  if (parts.length < 3) return { dayOfWeek: 0, isHoliday: false };
-  
-  const [y, m, d] = parts.map(Number);
-  if (!y || !m || !d) return { dayOfWeek: 0, isHoliday: false };
-  
-  const date = new Date(Date.UTC(y, m - 1, d));
-  const dayOfWeek = date.getUTCDay();
+// 国民の祝日・振替休日・国民の休日を年ごとに判定する。
+// 2026/2027年は内閣府公表日と照合済み。2028年以降は現行制度による推算。
+// https://www8.cao.go.jp/chosei/shukujitsu/gaiyou.html
+const japaneseHolidayCache = new Map<number, Set<number>>();
 
-  const holidays: { [key: string]: number[] } = {
-    '1': [1, 12],
-    '2': [11, 23],
-    '3': [20],
-    '4': [29],
-    '5': [3, 4, 5, 6],
-    '7': [20],
-    '8': [11],
-    '9': [21, 22, 23],
-    '10': [12],
-    '11': [3, 23],
-    '12': [25]
-  };
-
-  let isHoliday = false;
-  const monthKey = String(m);
-  if (holidays[monthKey] && holidays[monthKey].includes(d)) {
-    isHoliday = true;
-  }
-
-  if (y === 2026 && m === 9) {
-    if (d === 21 || d === 23) isHoliday = true;
-  }
-
-  return { dayOfWeek, isHoliday };
-};
-
-// 前日未入力候補専用。現行の祝日制度（2022年以降）を年ごとに計算する。
-// 月次勤怠の既存休日判定・保存処理は変更しない。
-const isDashboardJapaneseHoliday = (dateStr: string): boolean => {
+const isJapaneseNationalHoliday = (dateStr: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
   const [y, m, d] = dateStr.split('-').map(Number);
-  if (!y || !m || !d) return false;
+  const value = new Date(Date.UTC(y, m - 1, d));
+  if (value.getUTCFullYear() !== y || value.getUTCMonth() !== m - 1 || value.getUTCDate() !== d) return false;
   const day = (month: number, date: number) => Date.UTC(y, month - 1, date) / 86400000;
+  const cached = japaneseHolidayCache.get(y);
+  if (cached) return cached.has(day(m, d));
   const weekday = (n: number) => new Date(n * 86400000).getUTCDay();
   const monday = (month: number, nth: number) => 1 + (8 - weekday(day(month, 1))) % 7 + (nth - 1) * 7;
-  // 1980〜2099年の春分・秋分の近似式（将来の法改正等は別途対応）。
+  // 春分・秋分は翌年分が毎年公表される。現行制度の推算、1980〜2099年の近似式。
   const spring = Math.floor(20.8431 + 0.242194 * (y - 1980) - Math.floor((y - 1980) / 4));
   const autumn = Math.floor(23.2488 + 0.242194 * (y - 1980) - Math.floor((y - 1980) / 4));
   const national = new Set<number>([
@@ -228,18 +197,25 @@ const isDashboardJapaneseHoliday = (dateStr: string): boolean => {
     day(10, monday(10, 2)), day(11, 3), day(11, 23)
   ]);
   const holidays = new Set(national);
-  // 国民の休日：前後を国民の祝日に挟まれた日。
   for (const n of national) {
     if (!national.has(n + 1) && national.has(n + 2)) holidays.add(n + 1);
   }
-  // 振替休日：日曜の祝日の後、最初の祝日でない日。
   for (const n of Array.from(national).sort((a, b) => a - b)) {
     if (weekday(n) !== 0) continue;
     let substitute = n + 1;
     while (national.has(substitute)) substitute++;
     holidays.add(substitute);
   }
+  japaneseHolidayCache.set(y, holidays);
   return holidays.has(day(m, d));
+};
+
+const getDayInfo = (dateStr: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr || '')) return { dayOfWeek: 0, isHoliday: false };
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return { dayOfWeek: 0, isHoliday: false };
+  return { dayOfWeek: date.getUTCDay(), isHoliday: isJapaneseNationalHoliday(dateStr) };
 };
 
 export default function AdminPage() {
@@ -1811,7 +1787,7 @@ export default function AdminPage() {
   const getCalendarEntryForWorker = (worker: any, dateStr: string) => {
     if (isWorkerRetiredOnDate(worker, dateStr)) return null;
     const calendarType = getWorkerCalendarTypeOnDate(worker, dateStr);
-    if (calendarType === 'none') return null;
+    if (calendarType !== 'yamato' && calendarType !== 'trainee') return null;
 
     const cycle = getCalendarCycleForDate(dateStr);
     return companyCalendars?.[cycle]?.[calendarType] || null;
@@ -1911,7 +1887,8 @@ export default function AdminPage() {
           // 日曜日・日本の祝日は、年度の会社カレンダーが未登録でも休日として表示する。
           // 会社独自の休日（土曜など）は登録済み会社カレンダーを優先する。
           // 休みの個別移動は、この判定のあと従来どおり適用する。
-          const baseHoliday = holidays.has(date) || isJapaneseSunday || isJapaneseHoliday;
+          const baseHoliday = isJapaneseSunday || isJapaneseHoliday ||
+            (dayCalendarType !== 'none' && holidays.has(date));
           const isHoliday = !beforeHire && !retiredDay && isEffectiveWorkerHoliday(workerMaster, date, baseHoliday);
           const isScheduled = !beforeHire && !retiredDay && (isCalendarLinked ? !isHoliday : false);
           const holidayMoves = holidayMovesForWorker;
@@ -7411,7 +7388,7 @@ export default function AdminPage() {
     return new Date(Date.UTC(year, month - 1, day)).getUTCDay() === 0;
   })();
 
-  const dashboardYesterdayIsHoliday = isDashboardJapaneseHoliday(dashboardYesterday);
+  const dashboardYesterdayIsHoliday = isJapaneseNationalHoliday(dashboardYesterday);
   const dashboardMissingYesterday = (settings.workers || [])
     .filter((worker: any) => {
       const name = String(typeof worker === 'string' ? worker : worker?.name || '').trim();
@@ -10923,7 +10900,7 @@ export default function AdminPage() {
                       <p>・有給換算は出勤欄の下に表示します。</p>
                       <p>・同日に複数現場へ出勤しても勤務換算は最大1日です。</p>
                       <p>・休日出勤時間は日報の入力時間を優先し、未入力時は作業員マスタの所定勤務時間（8時間／7時間）を使用します。</p>
-                      <p>・カレンダー区分「該当なし」は所定日数・欠勤候補を判定しません。日曜日と日本の祝日は「休」と表示します。</p>
+                      <p>・カレンダー区分「該当なし」は会社独自の休日を適用せず、所定日数・欠勤候補を自動判定しません。日曜日と日本の祝日・振替休日は「休」と表示します（個別休日変更は反映します）。</p>
                     </div>
                   </section>
                   <section className="border-t border-slate-200 pt-4">
